@@ -1,6 +1,8 @@
 # Filament für Home Assistant
 
 Spulenlager und Filamentverbrauch für 3D-Drucker, mit eigenen Barcode-Etiketten.
+> **KI-Projekt:** Code und Dokumentation wurden mit Claude (Anthropic) geschrieben und von Hand getestet.
+
 Gedacht für Creality K1/K2 (Integration [ha_creality_ws](https://github.com/3dg1luk43/ha_creality_ws)), funktioniert aber auch ohne Drucker-Anbindung (G-Code oder von Hand).
 
 ## Was es kann
