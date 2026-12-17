@@ -1,5 +1,8 @@
 add_spool:
   fields:
+    label:
+      example: FIL-0007
+      selector: {text: {}}
     material:
       required: true
       example: PETG

@@ -190,3 +190,24 @@ def test_catalog_file():
     assert len(cat["vendors"]) > 50
     hyper = next(p for p in cat["vendors"]["Creality"] if p["n"] == "Hyper PLA")
     assert hyper["m"] == "PLA" and hyper["w"][0][1]  # Leerspulengewicht bekannt
+
+
+async def test_preprinted_labels(hass: HomeAssistant):
+    await _setup(hass)
+    store = hass.data[DOMAIN].store
+    await _call(hass, "add_spool", material="PLA")  # 0001 ohne Vordruck
+    nums = await store.async_reserve_labels(24)
+    assert nums[0] == 2 and nums[-1] == 25 and store.labels_upto == 25
+    # Spule mit gescanntem Etikett aus der Mitte des Bogens
+    res = await _call(hass, "add_spool", material="PETG", label="FIL-0010")
+    assert res["spool"]["id"] == "0010" and res["spool"]["code"] == "FIL-0010"
+    assert 10 not in store.free_labels() and len(store.free_labels()) == 23
+    with pytest.raises(ServiceValidationError):
+        await _call(hass, "add_spool", material="PETG", label="FIL-0010")
+    with pytest.raises(ServiceValidationError):
+        await _call(hass, "add_spool", material="PETG", label="4012345678901x")
+    # ohne Etikett: neue Nummer hinter dem Vordruck
+    res = await _call(hass, "add_spool", material="PLA")
+    assert res["spool"]["id"] == "0026"
+    # nächster Bogen schließt an
+    assert (await store.async_reserve_labels(3)) == [27, 28, 29]

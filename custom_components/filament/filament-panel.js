@@ -200,9 +200,15 @@ function labelHtml(s) {
     <div class="txt"><b>${esc(s.code)}</b><span>${esc(s.material || "")} ${esc(s.vendor || "")}</span><span>${esc(s.name || "")}</span></div></div>
     ${barcodeSvg(s.code)}</div>`;
 }
+function blankLabelHtml(code) {
+  return `<div class="lbl blank"><div class="top"><div class="txt"><b>${esc(code)}</b><span>Filament</span></div></div>${barcodeSvg(code)}</div>`;
+}
+const labelCode = (n) => `FIL-${String(n).padStart(4, "0")}`;
 // Avery Zweckform L7159: A4, 3 × 8 Etiketten 63,5 × 33,9 mm, Rand oben 12,9 mm, Spaltenabstand 2,5 mm.
 const L7159 = { cols: 3, rows: 8, w: 63.5, h: 33.9, top: 12.9, gap: 2.5 };
+// spools: Spulen-Objekte oder Etikett-Codes (Strings) für leere Vordruck-Etiketten.
 function printLabels(spools, format, skip = 0) {
+  const one = (s) => (typeof s === "string" ? blankLabelHtml(s) : labelHtml(s));
   const single = format === "single";
   const L = L7159;
   const side = (210 - L.cols * L.w - (L.cols - 1) * L.gap) / 2;
@@ -213,10 +219,10 @@ function printLabels(spools, format, skip = 0) {
        .sheet:last-child{page-break-after:auto}
        .lbl{padding:3mm 4mm;box-sizing:border-box;overflow:hidden}`;
   let bodyHtml;
-  if (single) bodyHtml = spools.map(labelHtml).join("");
+  if (single) bodyHtml = spools.map(one).join("");
   else {
     const per = L.cols * L.rows;
-    const cells = [...Array(Math.max(0, Math.min(per - 1, skip))).fill('<div class="lbl"></div>'), ...spools.map(labelHtml)];
+    const cells = [...Array(Math.max(0, Math.min(per - 1, skip))).fill('<div class="lbl"></div>'), ...spools.map(one)];
     const sheets = [];
     for (let i = 0; i < cells.length; i += per) sheets.push(`<div class="sheet">${cells.slice(i, i + per).join("")}</div>`);
     bodyHtml = sheets.join("");
@@ -230,6 +236,7 @@ function printLabels(spools, format, skip = 0) {
     .sw{width:6mm;height:6mm;border:0.3mm solid #000;border-radius:50%;flex:none}
     .txt{display:flex;flex-direction:column;line-height:1.1;font-size:${single ? "2.6mm" : "3mm"};min-width:0}
     .txt b{font-size:${single ? "3.6mm" : "4.2mm"};letter-spacing:.03em}
+    .blank .txt b{font-size:${single ? "5mm" : "6mm"}}
     .txt span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .barcode{width:100%;height:${single ? "11mm" : "13mm"};display:block}
   </style></head><body>${bodyHtml}</body></html>`;
@@ -331,6 +338,7 @@ input[type=checkbox]{width:auto}
 .videobox .frame{position:absolute;inset:30% 8%;border:3px solid rgba(255,255,255,.85);border-radius:12px;box-shadow:0 0 0 999px rgba(0,0,0,.25)}
 .scanmsg{color:var(--secondary-text-color);min-height:1.4em}
 .hint{font-size:12px;color:var(--secondary-text-color);margin-top:4px}
+.seg{display:flex;gap:6px;margin:4px 0 10px}.seg button{flex:1;border:1px solid var(--divider-color);color:var(--primary-text-color)}.seg button.on{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
 .err{color:var(--error-color,#db4437);margin-top:8px}
 .job .use{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;border:1px solid var(--divider-color);border-radius:14px;padding:2px 10px 2px 4px;color:var(--primary-text-color);background:var(--primary-background-color)}
@@ -839,11 +847,14 @@ class FilamentPanel extends HTMLElement {
 
   _edit(id, preset = {}) {
     const s = id ? this.spool(id) : { material: "PLA", diameter: 1.75, initial_weight: 1000, ...preset };
+    const free = this.d.free_labels || [];
     const vendors = [...new Set(this.d.spools.map((x) => x.vendor).filter(Boolean))].sort();
     const mats = [...new Set([...MATERIALS, ...this.d.spools.map((x) => x.material).filter(Boolean)])];
     const v = (k) => esc(s[k] ?? "");
     const d = this._dlg(`<h3>${id ? `${esc(s.code)} bearbeiten` : "Neue Spule"}</h3>
       <form autocomplete="off">
+        ${id ? "" : `<label>Etikett</label><div class="codeinput"><input name="label" value="${esc(preset.label || "")}" placeholder="${free.length ? `vorgedrucktes Etikett scannen, z. B. ${labelCode(free[0])}` : "leer = neue Nummer"}"><button type="button" class="scanbtn" data-a="scanlabel" title="Etikett scannen">${ICON.scan}</button></div>
+        <div class="hint" data-r="labelhint"></div>`}
         <div class="row"><div><label>Material *</label><input name="material" list="mats" value="${v("material")}" required></div>
         <div><label>Hersteller</label><input name="vendor" list="vendors" value="${v("vendor")}" placeholder="aus Liste wählen oder eintippen"></div></div>
         <div class="row"><div><label>Produkt</label><input name="product" list="products" value="${v("product")}" placeholder="z. B. Hyper PLA"></div>
@@ -859,8 +870,8 @@ class FilamentPanel extends HTMLElement {
         <div class="row"><div><label>Gekauft am</label><input name="purchased" type="date" value="${v("purchased")}"></div>
         <div><label>Herstellercode</label><div class="codeinput"><input name="barcode" value="${v("barcode")}"><button type="button" class="scanbtn" data-a="scancode" title="Code scannen">${ICON.scan}</button></div></div></div>
         <label>Notiz</label><textarea name="note" rows="2">${v("note")}</textarea>
-        ${id ? "" : `<div class="row"><div><label>Anzahl gleicher Spulen</label><input name="count" type="number" min="1" max="20" value="1"></div><div><label>Ort</label><select name="location"><option value="regal">Regal</option>${this.d.printers.flatMap((p) => p.slots.map((sl) => `<option value="${esc(sl.location)}" ${preset.location === sl.location ? "selected" : ""}>${esc(p.name)} · ${esc(sl.label)}</option>`)).join("")}</select></div></div>
-        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="printlabel" checked> Danach Etikett drucken</label>`}
+        ${id ? "" : `<div class="row"><div data-r="count"><label>Anzahl gleicher Spulen</label><input name="count" type="number" min="1" max="20" value="1"></div><div><label>Ort</label><select name="location"><option value="regal">Regal</option>${this.d.printers.flatMap((p) => p.slots.map((sl) => `<option value="${esc(sl.location)}" ${preset.location === sl.location ? "selected" : ""}>${esc(p.name)} · ${esc(sl.label)}</option>`)).join("")}</select></div></div>
+        <label style="display:flex;gap:8px;align-items:center" data-r="printlabel"><input type="checkbox" name="printlabel" checked> Danach Etikett drucken</label>`}
         <div class="err" hidden></div>
         <div class="actions"><button type="button" data-a="cancel">Abbrechen</button><button class="primary" type="submit">Speichern</button></div>
       </form><datalist id="mats">${mats.map((m) => `<option value="${esc(m)}">`).join("")}</datalist><datalist id="vendors">${vendors.map((m) => `<option value="${esc(m)}">`).join("")}</datalist><datalist id="products"></datalist><datalist id="colors"></datalist>`);
@@ -869,6 +880,24 @@ class FilamentPanel extends HTMLElement {
     f.color.oninput = () => { if (/^#[0-9a-f]{6}$/i.test(f.color.value)) f.colorpick.value = f.color.value; };
     f.material.oninput = () => (f.density.placeholder = densityFor(f.material.value));
     this._catalogForm(d, f, s, vendors, mats);
+    if (!id) {
+      const syncLabel = () => {
+        const v = f.label.value.replace(/\s+/g, "");
+        const has = v !== "";
+        d.querySelector("[data-r=count]").hidden = has;
+        d.querySelector("[data-r=printlabel]").hidden = has;
+        if (has) { f.count.value = 1; f.printlabel.checked = false; }
+        const n = /^(?:FIL-?)?(\d{1,5})$/i.exec(v);
+        const hint = d.querySelector("[data-r=labelhint]");
+        if (!has) hint.textContent = free.length ? `Ohne Etikett bekommt die Spule eine neue Nummer. Frei vorgedruckt: ${free.length}` : "Tipp: Etiketten lassen sich oben über das Etiketten-Symbol auf Vorrat drucken.";
+        else if (!n) hint.textContent = "Kein Filament-Etikett (FIL-0001 …)";
+        else if (this.spool(String(parseInt(n[1], 10)).padStart(4, "0"))) hint.textContent = `${labelCode(n[1])} gehört schon einer Spule`;
+        else hint.textContent = `Spule bekommt ${labelCode(n[1])}`;
+      };
+      f.label.oninput = syncLabel;
+      syncLabel();
+      d.querySelector("[data-a=scanlabel]").onclick = () => this._scan((hit) => this._edit(null, { ...this._formData(f), label: hit.text }));
+    }
     d.querySelector("[data-a=scancode]").onclick = () => this._scan((hit) => { this._edit(id, { ...this._formData(f), barcode: hit.text }); });
     d.querySelector("[data-a=cancel]").onclick = () => (id ? this._detail(id) : this._close());
     f.onsubmit = async (e) => {
@@ -973,27 +1002,72 @@ class FilamentPanel extends HTMLElement {
 
   _labelDialog(pre = []) {
     const list = this.d.spools.filter((s) => !s.archived).sort((a, b) => b.id.localeCompare(a.id));
+    const free = this.d.free_labels || [];
+    const mode = pre.length ? "spools" : "blank";
     const d = this._dlg(`<h3>Etiketten drucken</h3>
-      <div class="meta">Code 128, gut lesbar mit Handy-Kamera und Handscanner.</div>
+      <div class="seg"><button data-m="blank">Vordrucken</button><button data-m="spools">Für Spulen</button></div>
+      <div data-mode="blank">
+        <div class="meta">Leere Etiketten mit neuen Nummern drucken und auf Vorrat legen. Beim Anlegen einer Spule scannst du dann einfach ein Etikett.</div>
+        <div class="row"><div><label class="lbl2">Anzahl neue Etiketten</label><input data-a="count" type="number" min="1" max="240" value="24"></div>
+        <div><label class="lbl2">Nummern</label><div class="meta" data-r="range" style="padding-top:10px"></div></div></div>
+        ${free.length ? `<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" data-a="reprint"> Stattdessen die ${free.length} freien Etiketten nachdrucken (${esc(free.length > 6 ? `${labelCode(free[0])} … ${labelCode(free[free.length - 1])}` : free.map(labelCode).join(", "))})</label>` : ""}
+      </div>
+      <div data-mode="spools">
+        <div class="meta">Etiketten mit Material und Farbe für vorhandene Spulen.</div>
+        <div class="actions left"><button class="outline" data-a="all">Alle wählen</button></div>
+        <div class="pick">${list.map((s) => `<label class="item" style="cursor:pointer"><input type="checkbox" value="${esc(s.id)}" ${pre.includes(s.id) ? "checked" : ""}>${swatch(s.color, 24)}<div class="main"><div class="t">${esc(s.code)} · ${esc(spoolTitle(s))}</div></div></label>`).join("") || '<div class="hint">Keine Spulen.</div>'}</div>
+      </div>
       <div class="row"><div><label class="lbl2">Format</label><select data-a="fmt"><option value="single">Einzeletikett 50 × 30 mm (Etikettendrucker)</option><option value="l7159">Avery Zweckform L7159 (A4, 24 × 63,5 × 33,9 mm)</option></select></div>
       <div data-skip><label class="lbl2">Bogen beginnt bei Etikett</label><select data-a="skip">${Array.from({ length: 24 }, (_, i) => `<option value="${i}">Nr. ${i + 1}${i ? ` (${i} schon benutzt)` : ""}</option>`).join("")}</select></div></div>
       <div class="hint" data-l7159>Beim Drucken „Tatsächliche Größe“ bzw. Skalierung 100 % wählen, Kopf- und Fußzeilen aus. Die Etiketten werden zeilenweise von links oben gefüllt.</div>
-      <div class="actions left"><button class="outline" data-a="all">Alle wählen</button></div>
-      <div class="pick">${list.map((s) => `<label class="item" style="cursor:pointer"><input type="checkbox" value="${esc(s.id)}" ${pre.includes(s.id) ? "checked" : ""}>${swatch(s.color, 24)}<div class="main"><div class="t">${esc(s.code)} · ${esc(spoolTitle(s))}</div></div></label>`).join("") || '<div class="hint">Keine Spulen.</div>'}</div>
       <div class="actions"><button data-a="close">Abbrechen</button><button class="primary" data-a="print">Drucken</button></div>`);
+    let m = mode;
     const fmt = d.querySelector("[data-a=fmt]");
+    const skip = d.querySelector("[data-a=skip]");
+    const cnt = d.querySelector("[data-a=count]");
+    const reprint = d.querySelector("[data-a=reprint]");
     fmt.value = localStorage.getItem("filament-labelfmt") || "l7159";
-    const sync = () => { const a4 = fmt.value === "l7159"; d.querySelector("[data-skip]").hidden = !a4; d.querySelector("[data-l7159]").hidden = !a4; localStorage.setItem("filament-labelfmt", fmt.value); };
-    fmt.onchange = sync;
+    const start = Math.max(this.d.next_id || 1, (this.d.labels_upto || 0) + 1);
+    const sync = () => {
+      const a4 = fmt.value === "l7159";
+      d.querySelector("[data-skip]").hidden = !a4;
+      d.querySelector("[data-l7159]").hidden = !a4;
+      localStorage.setItem("filament-labelfmt", fmt.value);
+      d.querySelectorAll("[data-m]").forEach((b) => b.classList.toggle("on", b.dataset.m === m));
+      d.querySelectorAll("[data-mode]").forEach((x) => (x.hidden = x.dataset.mode !== m));
+      const n = Math.max(1, Math.min(240, parseInt(cnt.value || "1", 10) || 1));
+      cnt.disabled = !!reprint?.checked;
+      d.querySelector("[data-r=range]").textContent = reprint?.checked ? "freie nachdrucken" : `${labelCode(start)} – ${labelCode(start + n - 1)}`;
+    };
+    d.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => { m = b.dataset.m; sync(); }));
+    // Ganzer Bogen: Anzahl passt sich der Startposition an
+    skip.onchange = () => { if (fmt.value === "l7159" && cnt.value === String(24 - (parseInt(skip.dataset.prev || "0", 10)))) cnt.value = 24 - parseInt(skip.value, 10); skip.dataset.prev = skip.value; sync(); };
+    fmt.onchange = cnt.oninput = sync;
+    if (reprint) reprint.onchange = sync;
     sync();
     d.querySelector("[data-a=all]").onclick = () => d.querySelectorAll(".pick input").forEach((c) => (c.checked = true));
     d.querySelector("[data-a=close]").onclick = () => this._close();
-    d.querySelector("[data-a=print]").onclick = () => {
-      const ids = [...d.querySelectorAll(".pick input:checked")].map((c) => c.value);
-      if (!ids.length) return this._toast("Keine Spule gewählt");
-      printLabels(ids.map((i) => this.spool(i)), fmt.value, parseInt(d.querySelector("[data-a=skip]").value, 10));
+    d.querySelector("[data-a=print]").onclick = async () => {
+      const sk = parseInt(skip.value, 10);
+      if (m === "spools") {
+        const ids = [...d.querySelectorAll(".pick input:checked")].map((c) => c.value);
+        if (!ids.length) return this._toast("Keine Spule gewählt");
+        return printLabels(ids.map((i) => this.spool(i)), fmt.value, sk);
+      }
+      let nums;
+      if (reprint?.checked) nums = free;
+      else {
+        try {
+          nums = (await this.hass.callWS({ type: "filament/reserve_labels", count: parseInt(cnt.value || "1", 10) })).labels;
+        } catch (err) { return this._toast(err.message || String(err)); }
+        await this._load();
+      }
+      printLabels(nums.map(labelCode), fmt.value, sk);
+      this._toast(`${nums.length} Etiketten ${labelCode(nums[0])} – ${labelCode(nums[nums.length - 1])}`);
+      this._close();
     };
   }
+
 
   /* ---------- Scannen ---------- */
   _findCode(text) {
@@ -1012,9 +1086,18 @@ class FilamentPanel extends HTMLElement {
     this._unknownCode(text);
   }
   _unknownCode(text, loc) {
-    const own = /^FIL-?\d+$/i.test(String(text).trim());
+    const own = /^FIL-?\d+$/i.test(String(text).replace(/\s+/g, ""));
+    if (own) {
+      const code = labelCode(parseInt(String(text).replace(/\D/g, ""), 10));
+      const d = this._dlg(`<h3>Freies Etikett</h3><div class="meta">${esc(code)}</div>
+        <div class="hint">Dieses Etikett gehört noch keiner Spule. Leg jetzt eine neue Spule damit an.</div>
+        <div class="actions"><button data-a="close">Schließen</button><button class="primary" data-a="new">Neue Spule mit diesem Etikett</button></div>`);
+      d.querySelector("[data-a=close]").onclick = () => this._close();
+      d.querySelector("[data-a=new]").onclick = () => this._edit(null, { label: code, ...(loc ? { location: loc } : {}) });
+      return;
+    }
     const d = this._dlg(`<h3>Unbekannter Code</h3><div class="meta">${esc(text)}</div>
-      ${own ? '<div class="notice">Diese Spulennummer gibt es nicht (mehr).</div>' : '<div class="hint">Das ist kein Filament-Etikett. Du kannst den Code als Herstellercode einer neuen Spule speichern, dann findet ihn der Scanner künftig auch.</div>'}
+      ${own ? '' : '<div class="hint">Das ist kein Filament-Etikett. Du kannst den Code als Herstellercode einer neuen Spule speichern, dann findet ihn der Scanner künftig auch.</div>'}
       <div class="actions"><button data-a="close">Schließen</button>${own ? "" : '<button class="primary" data-a="new">Neue Spule mit diesem Code</button>'}</div>`);
     d.querySelector("[data-a=close]").onclick = () => this._close();
     d.querySelector("[data-a=new]")?.addEventListener("click", () => this._edit(null, { barcode: text, ...(loc ? { location: loc } : {}) }));

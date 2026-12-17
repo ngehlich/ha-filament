@@ -40,6 +40,10 @@
       "name": "Spule anlegen",
       "description": "Neue Spule ins Lager aufnehmen; bekommt ein Etikett FIL-xxxx.",
       "fields": {
+        "label": {
+          "name": "Label",
+          "description": "Pre-printed label (FIL-0007), empty = new number"
+        },
         "material": {
           "name": "Material",
           "description": "z. B. PLA, PETG"

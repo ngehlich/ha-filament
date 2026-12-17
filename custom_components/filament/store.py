@@ -77,6 +77,8 @@ class FilamentStore:
         self.jobs: list[dict[str, Any]] = []
         self.tracker: dict[str, dict[str, Any]] = {}
         self.next_id = 1
+        # Höchste Etikettennummer, die schon (vor)gedruckt wurde.
+        self.labels_upto = 0
         self._notify_unsub: Callable[[], None] | None = None
         # Wird beim Unterschreiten der Warnschwelle aufgerufen (spool).
         self.on_low: Callable[[dict[str, Any]], None] | None = None
@@ -92,6 +94,7 @@ class FilamentStore:
             self.jobs = data.get("jobs", [])
             self.tracker = data.get("tracker", {})
             self.next_id = data.get("next_id", 1)
+            self.labels_upto = data.get("labels_upto", 0)
 
     def _data(self) -> dict[str, Any]:
         return {
@@ -99,6 +102,7 @@ class FilamentStore:
             "jobs": self.jobs,
             "tracker": self.tracker,
             "next_id": self.next_id,
+            "labels_upto": self.labels_upto,
         }
 
     async def _commit(self) -> None:
@@ -150,13 +154,49 @@ class FilamentStore:
             out[key] = val
         return out
 
-    async def async_add(self, fields: dict[str, Any]) -> dict[str, Any]:
+    @staticmethod
+    def label_number(ref: Any) -> int:
+        """„FIL-0007“, „fil-7“ oder „7“ → 7."""
+        up = "".join(str(ref).split()).upper()
+        if up.startswith(CODE_PREFIX):
+            up = up[len(CODE_PREFIX):]
+        if not up.isdigit() or not 0 < int(up) < 100000:
+            raise ValueError(f"{ref} ist kein Filament-Etikett (FIL-0001 …)")
+        return int(up)
+
+    def free_labels(self) -> list[int]:
+        """Vorgedruckte Etiketten, die noch keiner Spule gehören."""
+        return [n for n in range(1, self.labels_upto + 1) if f"{n:04d}" not in self.spools]
+
+    async def async_reserve_labels(self, count: int) -> list[int]:
+        """Nummern für einen Bogen Etiketten zum Vordrucken."""
+        count = max(1, min(240, int(count)))
+        async with self.lock:
+            start = max(self.next_id, self.labels_upto + 1)
+            self.labels_upto = start + count - 1
+            self.next_id = self.labels_upto + 1
+            await self._commit()
+        return list(range(start, start + count))
+
+    async def async_add(self, fields: dict[str, Any], label: Any = None) -> dict[str, Any]:
+        """Neue Spule. label = vorgedrucktes Etikett, sonst die nächste freie Nummer."""
         data = self._clean(fields)
         if not data.get("material"):
             raise ValueError("Material fehlt")
+        num = self.label_number(label) if label not in (None, "") else None
         async with self.lock:
-            sid = f"{self.next_id:04d}"
-            self.next_id += 1
+            if num is not None:
+                sid = f"{num:04d}"
+                if sid in self.spools:
+                    raise ValueError(f"Etikett {spool_code(sid)} gehört schon einer Spule")
+                self.next_id = max(self.next_id, num + 1)
+                self.labels_upto = max(self.labels_upto, num)
+            else:
+                sid = f"{self.next_id:04d}"
+                while sid in self.spools:
+                    self.next_id += 1
+                    sid = f"{self.next_id:04d}"
+                self.next_id += 1
             spool: dict[str, Any] = {k: None for k in EDITABLE}
             spool.update(data)
             spool["material"] = spool["material"].upper() if len(spool["material"]) <= 8 else spool["material"]

@@ -152,8 +152,9 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
         rt = _rt(hass)
         data = dict(call.data)
         loc = data.pop("location", None)
+        label = data.pop("label", None)
         try:
-            spool = await rt.store.async_add(data)
+            spool = await rt.store.async_add(data, label)
         except ValueError as err:
             raise ServiceValidationError(str(err)) from err
         if loc:
@@ -214,7 +215,7 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     ref = {vol.Required("spool"): cv.string}
     opt = SupportsResponse.OPTIONAL
     reg = hass.services.async_register
-    reg(DOMAIN, "add_spool", add_spool, vol.Schema({**FIELDS, vol.Optional("location"): cv.string}), supports_response=opt)
+    reg(DOMAIN, "add_spool", add_spool, vol.Schema({**FIELDS, vol.Optional("location"): cv.string, vol.Optional("label"): cv.string}), supports_response=opt)
     reg(DOMAIN, "update_spool", update_spool, vol.Schema({**ref, **FIELDS}), supports_response=opt)
     reg(DOMAIN, "remove_spool", remove_spool, vol.Schema(ref))
     reg(
@@ -301,16 +302,23 @@ async def _data(hass, rt: Runtime, msg) -> dict[str, Any]:
             "low": rt.options.get(CONF_LOW, DEFAULT_LOW),
             "auto": rt.options.get(CONF_AUTO, True),
         },
+        "next_id": rt.store.next_id,
+        "labels_upto": rt.store.labels_upto,
+        "free_labels": rt.store.free_labels(),
         "version": VERSION,
     }
 
 
+async def _reserve_labels(hass, rt: Runtime, msg) -> dict[str, Any]:
+    return {"labels": await rt.store.async_reserve_labels(msg["count"])}
+
+
 async def _save(hass, rt: Runtime, msg) -> dict[str, Any]:
-    data = {k: v for k, v in msg.items() if k not in ("type", "id", "spool", "location")}
+    data = {k: v for k, v in msg.items() if k not in ("type", "id", "spool", "location", "label")}
     if msg.get("spool"):
         spool = await rt.store.async_update(msg["spool"], data)
     else:
-        spool = await rt.store.async_add(data)
+        spool = await rt.store.async_add(data, msg.get("label"))
     if msg.get("location"):
         if not rt.location_ok(msg["location"]):
             raise ValueError("Ort unbekannt")
@@ -359,9 +367,14 @@ WS_COMMANDS = [
             vol.Required("type"): "filament/save",
             vol.Optional("spool"): cv.string,
             vol.Optional("location"): cv.string,
+            vol.Optional("label"): vol.Any(None, cv.string),
             **FIELDS,
         },
         _save,
+    ),
+    _ws_handler(
+        {vol.Required("type"): "filament/reserve_labels", vol.Required("count"): vol.All(vol.Coerce(int), vol.Range(min=1, max=240))},
+        _reserve_labels,
     ),
     _ws_handler({vol.Required("type"): "filament/remove", **_SPOOL}, _remove),
     _ws_handler(

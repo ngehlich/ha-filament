@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Etiketten vordrucken: Bogen mit freien Nummern (z. B. 24 für L7159) drucken, beim Anlegen einer Spule das Etikett scannen oder die Nummer eintippen. Die Spule bekommt dann genau diese Nummer.
+- Scan eines freien Etiketts öffnet direkt „Neue Spule mit diesem Etikett“.
+- Freie vorgedruckte Etiketten lassen sich nachdrucken, Etiketten mit Material/Farbe für vorhandene Spulen gibt es weiter unter „Für Spulen“.
+- Aktion add_spool mit neuem Feld label.
+
 ## 0.2.0
 
 - Herstellerkatalog aus SpoolmanDB: 89 Hersteller, 727 Produkte (1,75 mm). Hersteller, Produkt und Farbname per Auswahlliste, Material, Dichte, Nettogewicht, Leerspulengewicht und Farbe werden vorausgefüllt.
