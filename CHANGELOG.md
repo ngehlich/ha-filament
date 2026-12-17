@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Kamera-Scanner: Dauer-Autofokus, Tippen ins Bild stellt an dieser Stelle scharf, Schärfe-Regler für manuellen Fokus, Zoom-Regler (Start 2×, damit man weiter weg halten kann), Licht und Auswahl der Rückkamera. Kamera und Zoom werden je Gerät gemerkt.
+- Hat die Standardkamera keinen Autofokus (oft der Weitwinkel), sucht der Scanner selbst eine Rückkamera mit Autofokus.
+- Höhere Auflösung (1920 × 1080) und schnellere Scan-Schleife.
+
 ## 0.3.0
 
 - Etiketten vordrucken: Bogen mit freien Nummern (z. B. 24 für L7159) drucken, beim Anlegen einer Spule das Etikett scannen oder die Nummer eintippen. Die Spule bekommt dann genau diese Nummer.
