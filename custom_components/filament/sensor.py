@@ -26,6 +26,7 @@ def _spool_attrs(spool: dict[str, Any] | None) -> dict[str, Any]:
         "code": spool["code"],
         "material": spool.get("material"),
         "vendor": spool.get("vendor"),
+        "product": spool.get("product"),
         "name": spool.get("name"),
         "color": spool.get("color"),
         "percent": round(rem / init * 100) if init else None,

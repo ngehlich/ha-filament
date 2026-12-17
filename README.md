@@ -9,6 +9,7 @@ Gedacht für Creality K1/K2 (Integration [ha_creality_ws](https://github.com/3dg
 ## Was es kann
 
 - **Spulenlager** mit Material, Hersteller, Farbe, Netto-/Leergewicht, Preis, Notiz. Jede Spule bekommt eine Nummer `FIL-0001`, `FIL-0002` …
+- **Herstellerkatalog**: rund 90 Hersteller mit über 700 Produkten (z. B. Creality Hyper PLA, Bambu, Polymaker, Sunlu, eSun, Prusament, Extrudr, Das Filament). Beim Anlegen Hersteller und Produkt wählen, dann werden Material, Dichte, Nettogewicht, **Leerspulengewicht** und Farbe vorausgefüllt (soweit bekannt, bei gut 600 Produkten ist das Leergewicht hinterlegt). Eigene Eingaben sind weiter frei möglich.
 - **Etiketten** mit Code-128-Barcode drucken (Einzeletikett 50 × 30 mm oder Avery Zweckform L7159, A4 mit 24 Etiketten 63,5 × 33,9 mm, Startposition wählbar für angebrochene Bögen). Kleben, scannen, fertig: auch Fremdspulen ohne RFID.
 - **Scannen** mit Handykamera (live über HTTPS, sonst per Foto) oder per Handscanner (Tastatur-Modus). Herstellercodes (EAN) lassen sich zusätzlich hinterlegen.
 - **Einlegen**: Spule einem Drucker-Slot zuordnen (K2: CFS-Slots 1–4 + extern, K1: extern). Drucker und Slots werden automatisch erkannt.
@@ -37,4 +38,4 @@ Daten liegen in `/config/.storage/filament` und sind Teil jeder Sicherung.
 
 ## Lizenz
 
-GPL-3.0. Enthält zxing-wasm (MIT) für den Kamera-Scanner.
+GPL-3.0. Enthält zxing-wasm (MIT) für den Kamera-Scanner. Der Herstellerkatalog (`catalog.json`) stammt aus [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) (MIT) und wird mit `python scripts/build_catalog.py <pfad-zu-SpoolmanDB>` neu erzeugt.

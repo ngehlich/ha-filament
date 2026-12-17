@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- Herstellerkatalog aus SpoolmanDB: 89 Hersteller, 727 Produkte (1,75 mm). Hersteller, Produkt und Farbname per Auswahlliste, Material, Dichte, Nettogewicht, Leerspulengewicht und Farbe werden vorausgefüllt.
+- Neues Feld „Produkt“ (Produktlinie, z. B. Hyper PLA), auch in Diensten add_spool/update_spool und in den Sensor-Attributen.
+- Mehr Materialien in der Auswahl (u. a. PCTG, PP, POM, PVB, PEEK).
+
 ## 0.1.0
 
 - Spulenlager mit eigenen Etiketten FIL-0001 … (Code 128), Druck auf Avery Zweckform L7159 (A4, 24 Etiketten) oder Einzeletikett 50 × 30 mm, Startposition für angebrochene Bögen.

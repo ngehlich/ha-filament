@@ -27,6 +27,8 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import (
+    CATALOG_FILE,
+    CATALOG_URL,
     CONF_AUTO,
     CONF_LOW,
     CONF_SCALE,
@@ -56,6 +58,7 @@ _text = vol.Any(None, vol.All(cv.string, vol.Length(max=500)))
 FIELDS = {
     vol.Optional("material"): _text,
     vol.Optional("vendor"): _text,
+    vol.Optional("product"): _text,
     vol.Optional("name"): _text,
     vol.Optional("color"): _text,
     vol.Optional("note"): _text,
@@ -451,6 +454,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             [
                 StaticPathConfig(STATIC_URL, str(PANEL_FILE), False),
                 StaticPathConfig(SCANNER_URL, str(SCANNER_DIR), True),
+                StaticPathConfig(CATALOG_URL, str(CATALOG_FILE), True),
             ]
         )
         for cmd in (*WS_COMMANDS, ws_subscribe):

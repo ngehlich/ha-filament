@@ -1,7 +1,6 @@
 /* Filament – Seitenleisten-App für Home Assistant (Spulenlager, Barcode-Etiketten, Verbrauch). */
 "use strict";
 
-/* ---------- Code 128 ---------- */
 /* ---------- Code 128 (B, bzw. C für reine Ziffernfolgen gerader Länge) ---------- */
 const C128 = [
   "212222","222122","222221","121223","121322","131222","122213","122312","132212","221213",
@@ -52,7 +51,6 @@ function barcodeSvg(text) {
 }
 
 /* ---------- QR-Code (Byte-Modus, Fehlerkorrektur M, Version 1–40) ---------- */
-
 /* ---------- Scanner (Kamera live oder Foto) ---------- */
 const SCAN_BASE = "/filament_static/scanner";
 let zxingReady = null;
@@ -84,7 +82,6 @@ const canLiveScan = () => window.isSecureContext && !!navigator.mediaDevices?.ge
 /* ---------- Helfer ---------- */
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-
 const fmtG = (g) => (g === null || g === undefined ? "–" : `${Math.round(g).toLocaleString("de-DE")} g`);
 const fmtDT = (iso) => (iso ? new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
 const pct = (s) => (s.initial_weight ? Math.max(0, Math.min(100, Math.round(((s.remaining || 0) / s.initial_weight) * 100))) : 0);
@@ -109,7 +106,9 @@ const colorDist = (a, b) => {
 };
 const swatch = (c, size = 36) =>
   `<span class="sw" style="--c:${esc(c || "#888")};width:${size}px;height:${size}px"></span>`;
-const spoolTitle = (s) => [s.material, s.vendor, s.name].filter(Boolean).join(" · ");
+const spoolTitle = (s) => [s.material, s.vendor, s.product, s.name].filter(Boolean).join(" · ");
+let CATALOG = null;
+const loadCatalog = (v) => CATALOG || (CATALOG = fetch(`/filament_static/catalog.json?v=${encodeURIComponent(v || "")}`).then((r) => (r.ok ? r.json() : null)).catch(() => null));
 
 /* ---------- G-Code / 3MF auslesen (im Browser, die Datei verlässt das Gerät nicht) ---------- */
 function parseGcodeText(text) {
@@ -528,7 +527,7 @@ class FilamentPanel extends HTMLElement {
       if (this.filter === "regal" && s.location !== "regal") return false;
       if (this.filter === "knapp" && !this.isLow(s)) return false;
       if (!words.length) return true;
-      const hay = [s.code, s.id, s.material, s.vendor, s.name, s.color, s.note, s.barcode, this.locLabel(s.location)].filter(Boolean).join(" ").toLowerCase();
+      const hay = [s.code, s.id, s.material, s.vendor, s.product, s.name, s.color, s.note, s.barcode, this.locLabel(s.location)].filter(Boolean).join(" ").toLowerCase();
       return words.every((w) => hay.includes(w));
     });
     list.sort((a, b) => (a.material || "").localeCompare(b.material || "") || (a.name || "").localeCompare(b.name || "") || a.id.localeCompare(b.id));
@@ -846,8 +845,10 @@ class FilamentPanel extends HTMLElement {
     const d = this._dlg(`<h3>${id ? `${esc(s.code)} bearbeiten` : "Neue Spule"}</h3>
       <form autocomplete="off">
         <div class="row"><div><label>Material *</label><input name="material" list="mats" value="${v("material")}" required></div>
-        <div><label>Hersteller</label><input name="vendor" list="vendors" value="${v("vendor")}"></div></div>
-        <label>Name / Farbe</label><input name="name" value="${v("name")}" placeholder="z. B. Galaxy Black">
+        <div><label>Hersteller</label><input name="vendor" list="vendors" value="${v("vendor")}" placeholder="aus Liste wählen oder eintippen"></div></div>
+        <div class="row"><div><label>Produkt</label><input name="product" list="products" value="${v("product")}" placeholder="z. B. Hyper PLA"></div>
+        <div><label>Farbname</label><input name="name" list="colors" value="${v("name")}" placeholder="z. B. Galaxy Black"></div></div>
+        <div class="hint" data-r="cathint"></div>
         <label>Farbe</label><div class="colorrow"><input type="color" name="colorpick" value="${esc(s.color || "#888888")}"><input name="color" value="${v("color")}" placeholder="#rrggbb"></div>
         <div class="row3"><div><label>Netto neu (g)</label><input name="initial_weight" type="number" step="1" min="0" value="${v("initial_weight")}"></div>
         <div><label>Rest (g)</label><input name="remaining" type="number" step="0.1" min="0" value="${v("remaining")}" placeholder="= Netto"></div>
@@ -862,11 +863,12 @@ class FilamentPanel extends HTMLElement {
         <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="printlabel" checked> Danach Etikett drucken</label>`}
         <div class="err" hidden></div>
         <div class="actions"><button type="button" data-a="cancel">Abbrechen</button><button class="primary" type="submit">Speichern</button></div>
-      </form><datalist id="mats">${mats.map((m) => `<option value="${esc(m)}">`).join("")}</datalist><datalist id="vendors">${vendors.map((m) => `<option value="${esc(m)}">`).join("")}</datalist>`);
+      </form><datalist id="mats">${mats.map((m) => `<option value="${esc(m)}">`).join("")}</datalist><datalist id="vendors">${vendors.map((m) => `<option value="${esc(m)}">`).join("")}</datalist><datalist id="products"></datalist><datalist id="colors"></datalist>`);
     const f = d.querySelector("form");
     f.colorpick.oninput = () => (f.color.value = f.colorpick.value);
     f.color.oninput = () => { if (/^#[0-9a-f]{6}$/i.test(f.color.value)) f.colorpick.value = f.color.value; };
     f.material.oninput = () => (f.density.placeholder = densityFor(f.material.value));
+    this._catalogForm(d, f, s, vendors, mats);
     d.querySelector("[data-a=scancode]").onclick = () => this._scan((hit) => { this._edit(id, { ...this._formData(f), barcode: hit.text }); });
     d.querySelector("[data-a=cancel]").onclick = () => (id ? this._detail(id) : this._close());
     f.onsubmit = async (e) => {
@@ -898,6 +900,64 @@ class FilamentPanel extends HTMLElement {
         el.hidden = false;
       }
     };
+  }
+
+  async _catalogForm(d, f, s, ownVendors, ownMats) {
+    const cat = await loadCatalog(this.d.version);
+    if (!cat || !f.isConnected) return;
+    const opts = (arr) => [...new Set(arr)].map((x) => `<option value="${esc(x)}">`).join("");
+    const vkey = (name) => Object.keys(cat.vendors).find((k) => k.toLowerCase() === String(name || "").trim().toLowerCase());
+    const catDensity = Object.fromEntries(cat.materials.map((m) => [m.m.toUpperCase(), m.d]));
+    d.querySelector("#vendors").innerHTML = opts([...ownVendors, ...Object.keys(cat.vendors).sort((a, b) => a.localeCompare(b))]);
+    d.querySelector("#mats").innerHTML = opts([...ownMats, ...cat.materials.map((m) => m.m)]);
+    const hint = d.querySelector("[data-r=cathint]");
+    // Felder, die der Katalog gesetzt hat, darf er bei erneuter Auswahl wieder überschreiben
+    const auto = new Set();
+    const put = (name, val, force = false) => {
+      if (val === undefined || val === null || val === "") return;
+      const el = f[name];
+      if (force || el.value === "" || auto.has(name)) { el.value = val; auto.add(name); }
+    };
+    for (const n of ["spool_weight", "density", "initial_weight", "material", "color"]) f[n].addEventListener("input", (e) => { if (e.isTrusted) auto.delete(n); });
+    const product = () => {
+      const k = vkey(f.vendor.value);
+      return k ? (cat.vendors[k].find((p) => p.n.toLowerCase() === f.product.value.trim().toLowerCase()) || null) : null;
+    };
+    const fillVendor = () => {
+      const k = vkey(f.vendor.value);
+      const list = k ? cat.vendors[k] : [];
+      d.querySelector("#products").innerHTML = opts(list.map((p) => p.n));
+      const sw = [...new Set(list.flatMap((p) => p.w.map((w) => w[1]).filter((x) => x)))];
+      if (k && !product()) {
+        if (sw.length === 1) put("spool_weight", sw[0]);
+        hint.textContent = list.length ? `${list.length} Produkte von ${k} im Katalog${sw.length ? ` · Leerspule ${sw.length === 1 ? sw[0] : `${Math.min(...sw)}–${Math.max(...sw)}`} g` : ""}` : "";
+      }
+      if (!k) hint.textContent = "";
+      fillProduct();
+    };
+    const fillProduct = () => {
+      const p = product();
+      d.querySelector("#colors").innerHTML = opts((p ? p.c : []).map((c) => c[0]));
+      if (!p) return;
+      if (p.m) { put("material", p.m, auto.has("material") || !s.material || f.material.value === "PLA"); f.material.oninput(); }
+      put("density", p.d ?? catDensity[String(p.m || "").toUpperCase()]);
+      const w = p.w[0] || [];
+      put("initial_weight", w[0], auto.has("initial_weight") || String(f.initial_weight.value) === "1000");
+      put("spool_weight", w[1]);
+      const ws = p.w.map((x) => `${x[0]} g${x[1] ? ` (Leerspule ${x[1]} g)` : ""}`).join(", ");
+      hint.textContent = `Katalog: ${p.m || ""}${p.d ? ` · ${p.d} g/cm³` : ""}${ws ? ` · ${ws}` : ""}${p.w[0] && !p.w[0][1] ? " · Leergewicht unbekannt, bitte wiegen" : ""}`;
+      fillColor();
+    };
+    const fillColor = () => {
+      const p = product();
+      const c = p && p.c.find((x) => x[0].toLowerCase() === f.name.value.trim().toLowerCase());
+      if (c && c[1]) { put("color", c[1], true); f.colorpick.value = c[1]; }
+    };
+    f.vendor.addEventListener("input", fillVendor);
+    f.vendor.addEventListener("change", () => { const k = vkey(f.vendor.value); if (k && k !== f.vendor.value) f.vendor.value = k; });
+    f.product.addEventListener("input", fillProduct);
+    f.name.addEventListener("input", fillColor);
+    if (f.vendor.value) { const k = vkey(f.vendor.value); if (k) d.querySelector("#products").innerHTML = opts(cat.vendors[k].map((p) => p.n)); const p = product(); if (p) d.querySelector("#colors").innerHTML = opts(p.c.map((c) => c[0])); }
   }
 
   _formData(f) {
@@ -972,7 +1032,6 @@ class FilamentPanel extends HTMLElement {
     } else if (e.key.length === 1) this._keybuf += e.key;
   }
 }
-
 FilamentPanel.prototype._scan = function (onHit) {
   const version = this.panel?.config?.version || "0";
   const scan = this.shadowRoot.querySelector("dialog.scan");

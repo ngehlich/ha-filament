@@ -65,8 +65,9 @@ def test_grams_from_mm():
 
 async def test_spool_crud_and_find(hass: HomeAssistant):
     await _setup(hass)
-    res = await _call(hass, "add_spool", material="petg", vendor="Creality", name="Schwarz", spool_weight=160)
+    res = await _call(hass, "add_spool", material="petg", vendor="Creality", product="CR PETG", name="Schwarz", spool_weight=160)
     sp = res["spool"]
+    assert sp["product"] == "CR PETG"
     assert sp["id"] == "0001" and sp["code"] == "FIL-0001"
     assert sp["material"] == "PETG" and sp["density"] == 1.27 and sp["remaining"] == 1000
     # Etikett, kurze Nummer und Herstellercode finden die Spule
@@ -178,3 +179,14 @@ async def test_assign_moves_previous_spool_to_shelf(hass: HomeAssistant):
     assert store.spools[b["id"]]["location"] == "k2:extern"
     with pytest.raises(ServiceValidationError):
         await _call(hass, "assign", spool=a["id"], location="k9:extern")
+
+
+def test_catalog_file():
+    import json
+    from custom_components.filament.const import CATALOG_FILE
+
+    cat = json.loads(CATALOG_FILE.read_text(encoding="utf-8"))
+    assert "SpoolmanDB" in cat["source"]
+    assert len(cat["vendors"]) > 50
+    hyper = next(p for p in cat["vendors"]["Creality"] if p["n"] == "Hyper PLA")
+    assert hyper["m"] == "PLA" and hyper["w"][0][1]  # Leerspulengewicht bekannt

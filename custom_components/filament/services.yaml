@@ -7,6 +7,9 @@ add_spool:
     vendor:
       example: Creality
       selector: {text: {}}
+    product:
+      example: Hyper PLA
+      selector: {text: {}}
     name:
       example: Schwarz
       selector: {text: {}}
@@ -44,6 +47,8 @@ update_spool:
     material:
       selector: {text: {}}
     vendor:
+      selector: {text: {}}
+    product:
       selector: {text: {}}
     name:
       selector: {text: {}}

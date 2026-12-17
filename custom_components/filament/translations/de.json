@@ -48,6 +48,10 @@
           "name": "Hersteller",
           "description": ""
         },
+        "product": {
+          "name": "Produkt",
+          "description": "z. B. Hyper PLA"
+        },
         "name": {
           "name": "Name/Farbe",
           "description": ""
@@ -109,6 +113,10 @@
         "vendor": {
           "name": "Hersteller",
           "description": ""
+        },
+        "product": {
+          "name": "Produkt",
+          "description": "z. B. Hyper PLA"
         },
         "name": {
           "name": "Name/Farbe",

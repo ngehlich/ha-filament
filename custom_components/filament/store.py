@@ -26,7 +26,7 @@ from .const import (
     STORAGE_VERSION,
 )
 
-TEXT_FIELDS = ("material", "vendor", "name", "color", "note", "barcode", "purchased")
+TEXT_FIELDS = ("material", "vendor", "product", "name", "color", "note", "barcode", "purchased")
 NUM_FIELDS = ("diameter", "density", "initial_weight", "spool_weight", "remaining", "price")
 EDITABLE = TEXT_FIELDS + NUM_FIELDS + ("archived",)
 

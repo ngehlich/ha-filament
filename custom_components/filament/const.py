@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 DOMAIN = "filament"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 STORAGE_VERSION = 1
 
 SIGNAL_CHANGED = f"{DOMAIN}_changed"
@@ -15,6 +15,9 @@ STATIC_URL = "/filament_static/filament-panel.js"
 PANEL_FILE = Path(__file__).parent / "filament-panel.js"
 SCANNER_URL = "/filament_static/scanner"
 SCANNER_DIR = Path(__file__).parent / "scanner"
+# Hersteller/Produkte/Leergewichte aus SpoolmanDB (MIT), erzeugt mit scripts/build_catalog.py
+CATALOG_URL = "/filament_static/catalog.json"
+CATALOG_FILE = Path(__file__).parent / "catalog.json"
 
 # Etiketten-Code: FIL-0001, FIL-0002, …
 CODE_PREFIX = "FIL-"
