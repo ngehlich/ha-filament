@@ -34,5 +34,193 @@
         }
       }
     }
+  },
+  "services": {
+    "add_spool": {
+      "name": "Spule anlegen",
+      "description": "Neue Spule ins Lager aufnehmen; bekommt ein Etikett FIL-xxxx.",
+      "fields": {
+        "material": {
+          "name": "Material",
+          "description": "z. B. PLA, PETG"
+        },
+        "vendor": {
+          "name": "Hersteller",
+          "description": ""
+        },
+        "name": {
+          "name": "Name/Farbe",
+          "description": ""
+        },
+        "color": {
+          "name": "Farbe (Hex)",
+          "description": "#rrggbb"
+        },
+        "initial_weight": {
+          "name": "Nettogewicht neu",
+          "description": "Filament ohne Spule, meist 1000 g"
+        },
+        "spool_weight": {
+          "name": "Leergewicht Spule",
+          "description": "Für das Wiegen"
+        },
+        "remaining": {
+          "name": "Rest",
+          "description": "Leer = Nettogewicht"
+        },
+        "diameter": {
+          "name": "Durchmesser",
+          "description": ""
+        },
+        "density": {
+          "name": "Dichte",
+          "description": "Leer = Standard des Materials"
+        },
+        "price": {
+          "name": "Preis",
+          "description": ""
+        },
+        "barcode": {
+          "name": "Herstellercode",
+          "description": "Barcode/EAN der Spule, falls vorhanden"
+        },
+        "note": {
+          "name": "Notiz",
+          "description": ""
+        },
+        "location": {
+          "name": "Ort",
+          "description": "regal oder drucker:slot"
+        }
+      }
+    },
+    "update_spool": {
+      "name": "Spule ändern",
+      "description": "Felder einer Spule ändern.",
+      "fields": {
+        "spool": {
+          "name": "Spule",
+          "description": "FIL-0001, 0001 oder Herstellercode"
+        },
+        "material": {
+          "name": "Material",
+          "description": ""
+        },
+        "vendor": {
+          "name": "Hersteller",
+          "description": ""
+        },
+        "name": {
+          "name": "Name/Farbe",
+          "description": ""
+        },
+        "color": {
+          "name": "Farbe (Hex)",
+          "description": ""
+        },
+        "initial_weight": {
+          "name": "Nettogewicht neu",
+          "description": ""
+        },
+        "spool_weight": {
+          "name": "Leergewicht Spule",
+          "description": ""
+        },
+        "remaining": {
+          "name": "Rest",
+          "description": ""
+        },
+        "price": {
+          "name": "Preis",
+          "description": ""
+        },
+        "note": {
+          "name": "Notiz",
+          "description": ""
+        },
+        "archived": {
+          "name": "Archiviert",
+          "description": "Leer/aufgebraucht"
+        }
+      }
+    },
+    "remove_spool": {
+      "name": "Spule löschen",
+      "description": "Spule endgültig löschen.",
+      "fields": {
+        "spool": {
+          "name": "Spule",
+          "description": ""
+        }
+      }
+    },
+    "assign": {
+      "name": "Spule einlegen",
+      "description": "Spule einem Drucker-Slot oder dem Regal zuordnen.",
+      "fields": {
+        "spool": {
+          "name": "Spule",
+          "description": ""
+        },
+        "printer": {
+          "name": "Drucker",
+          "description": "z. B. k1, k2"
+        },
+        "slot": {
+          "name": "Slot",
+          "description": "box_1_slot_1 … oder extern"
+        },
+        "location": {
+          "name": "Ort",
+          "description": "Alternativ: regal oder drucker:slot"
+        }
+      }
+    },
+    "consume": {
+      "name": "Verbrauch buchen",
+      "description": "Verbrauch von Hand abziehen.",
+      "fields": {
+        "spool": {
+          "name": "Spule",
+          "description": ""
+        },
+        "grams": {
+          "name": "Gramm",
+          "description": ""
+        },
+        "length_mm": {
+          "name": "Länge",
+          "description": "Alternativ zur Grammzahl"
+        },
+        "note": {
+          "name": "Notiz",
+          "description": ""
+        }
+      }
+    },
+    "weigh": {
+      "name": "Spule wiegen",
+      "description": "Gesamtgewicht übernehmen (Waage oder Wert), Leergewicht wird abgezogen.",
+      "fields": {
+        "spool": {
+          "name": "Spule",
+          "description": ""
+        },
+        "gross": {
+          "name": "Gesamtgewicht",
+          "description": "Leer = aktueller Wert der Waage"
+        }
+      }
+    },
+    "list": {
+      "name": "Spulen auflisten",
+      "description": "Alle Spulen als Antwort.",
+      "fields": {
+        "include_archived": {
+          "name": "Archivierte mit",
+          "description": ""
+        }
+      }
+    }
   }
 }
