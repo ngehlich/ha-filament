@@ -6,7 +6,7 @@ Gedacht für Creality K1/K2 (Integration [ha_creality_ws](https://github.com/3dg
 ## Was es kann
 
 - **Spulenlager** mit Material, Hersteller, Farbe, Netto-/Leergewicht, Preis, Notiz. Jede Spule bekommt eine Nummer `FIL-0001`, `FIL-0002` …
-- **Etiketten** mit Code-128-Barcode drucken (Einzeletikett 50 × 30 mm oder A4-Bogen 3 × 8). Kleben, scannen, fertig: auch Fremdspulen ohne RFID.
+- **Etiketten** mit Code-128-Barcode drucken (Einzeletikett 50 × 30 mm oder Avery Zweckform L7159, A4 mit 24 Etiketten 63,5 × 33,9 mm, Startposition wählbar für angebrochene Bögen). Kleben, scannen, fertig: auch Fremdspulen ohne RFID.
 - **Scannen** mit Handykamera (live über HTTPS, sonst per Foto) oder per Handscanner (Tastatur-Modus). Herstellercodes (EAN) lassen sich zusätzlich hinterlegen.
 - **Einlegen**: Spule einem Drucker-Slot zuordnen (K2: CFS-Slots 1–4 + extern, K1: extern). Drucker und Slots werden automatisch erkannt.
 - **Verbrauch automatisch**: Jeder Zuwachs von „Used Material Length“ wird sofort der Spule im gerade aktiven Slot abgezogen (Länge → Gramm über Durchmesser und Dichte). Mehrfarbdrucke mit dem CFS werden damit richtig aufgeteilt. Lief ein Druck aus einem leeren Slot, lässt sich der Verbrauch im Verlauf nachträglich einer Spule zuordnen.

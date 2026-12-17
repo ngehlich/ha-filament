@@ -201,11 +201,27 @@ function labelHtml(s) {
     <div class="txt"><b>${esc(s.code)}</b><span>${esc(s.material || "")} ${esc(s.vendor || "")}</span><span>${esc(s.name || "")}</span></div></div>
     ${barcodeSvg(s.code)}</div>`;
 }
-function printLabels(spools, format) {
+// Avery Zweckform L7159: A4, 3 × 8 Etiketten 63,5 × 33,9 mm, Rand oben 12,9 mm, Spaltenabstand 2,5 mm.
+const L7159 = { cols: 3, rows: 8, w: 63.5, h: 33.9, top: 12.9, gap: 2.5 };
+function printLabels(spools, format, skip = 0) {
   const single = format === "single";
+  const L = L7159;
+  const side = (210 - L.cols * L.w - (L.cols - 1) * L.gap) / 2;
   const css = single
     ? "@page{size:50mm 30mm;margin:0}body{margin:0}.lbl{width:50mm;height:30mm;page-break-after:always;padding:2mm 3mm;box-sizing:border-box}"
-    : "@page{size:A4;margin:8mm 0 0 0}body{margin:0;display:grid;grid-template-columns:repeat(3,70mm);grid-auto-rows:37mm}.lbl{padding:4mm 5mm;box-sizing:border-box;overflow:hidden}";
+    : `@page{size:210mm 297mm;margin:0}body{margin:0}
+       .sheet{width:210mm;height:297mm;box-sizing:border-box;padding:${L.top}mm 0 0 ${side}mm;display:grid;grid-template-columns:repeat(${L.cols},${L.w}mm);grid-auto-rows:${L.h}mm;column-gap:${L.gap}mm;page-break-after:always;overflow:hidden}
+       .sheet:last-child{page-break-after:auto}
+       .lbl{padding:3mm 4mm;box-sizing:border-box;overflow:hidden}`;
+  let bodyHtml;
+  if (single) bodyHtml = spools.map(labelHtml).join("");
+  else {
+    const per = L.cols * L.rows;
+    const cells = [...Array(Math.max(0, Math.min(per - 1, skip))).fill('<div class="lbl"></div>'), ...spools.map(labelHtml)];
+    const sheets = [];
+    for (let i = 0; i < cells.length; i += per) sheets.push(`<div class="sheet">${cells.slice(i, i + per).join("")}</div>`);
+    bodyHtml = sheets.join("");
+  }
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Etiketten</title><style>
     ${css}
     *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -216,8 +232,8 @@ function printLabels(spools, format) {
     .txt{display:flex;flex-direction:column;line-height:1.1;font-size:${single ? "2.6mm" : "3mm"};min-width:0}
     .txt b{font-size:${single ? "3.6mm" : "4.2mm"};letter-spacing:.03em}
     .txt span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .barcode{width:100%;height:${single ? "11mm" : "14mm"};display:block}
-  </style></head><body>${spools.map(labelHtml).join("")}</body></html>`;
+    .barcode{width:100%;height:${single ? "11mm" : "13mm"};display:block}
+  </style></head><body>${bodyHtml}</body></html>`;
   const frame = document.createElement("iframe");
   frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
   document.body.appendChild(frame);
@@ -681,7 +697,7 @@ class FilamentPanel extends HTMLElement {
     on("shelf", async () => { await this._ws({ type: "filament/assign", spool: s.id, location: "regal" }); this._toast("Ins Regal gelegt"); });
     on("weigh", () => this._weighDialog(s.id));
     on("use", () => this._useDialog(s.id));
-    on("label", () => printLabels([s], "single"));
+    on("label", () => this._labelDialog([s.id]));
     on("edit", () => this._edit(s.id));
     on("arch", async () => { await this._ws({ type: "filament/save", spool: s.id, archived: !s.archived }); });
     on("del", async () => {
@@ -870,10 +886,11 @@ class FilamentPanel extends HTMLElement {
             const r = await this.hass.callWS({ type: "filament/save", ...data, ...(i === 0 && loc && loc !== "regal" ? { location: loc } : {}) });
             made.push(r.spool);
           }
-          if (doLabel) printLabels(made, made.length > 1 ? "single" : "single");
+          
           this._toast(made.length > 1 ? `${made.length} Spulen angelegt: ${made[0].code} – ${made[made.length - 1].code}` : `${made[0].code} angelegt`);
           await this._load();
-          this._detail(made[0].id);
+          if (doLabel) this._labelDialog(made.map((m) => m.id));
+          else this._detail(made[0].id);
         }
       } catch (err) {
         const el = d.querySelector(".err");
@@ -894,20 +911,27 @@ class FilamentPanel extends HTMLElement {
     return out;
   }
 
-  _labelDialog() {
+  _labelDialog(pre = []) {
     const list = this.d.spools.filter((s) => !s.archived).sort((a, b) => b.id.localeCompare(a.id));
     const d = this._dlg(`<h3>Etiketten drucken</h3>
       <div class="meta">Code 128, gut lesbar mit Handy-Kamera und Handscanner.</div>
-      <div class="row"><div><label class="lbl2">Format</label><select data-a="fmt"><option value="single">Einzeletikett 50 × 30 mm (Etikettendrucker)</option><option value="a4">A4-Bogen 3 × 8 (70 × 37 mm)</option></select></div>
-      <div style="display:flex;align-items:flex-end"><button class="outline" data-a="all">Alle wählen</button></div></div>
-      <div class="pick">${list.map((s) => `<label class="item" style="cursor:pointer"><input type="checkbox" value="${esc(s.id)}">${swatch(s.color, 24)}<div class="main"><div class="t">${esc(s.code)} · ${esc(spoolTitle(s))}</div></div></label>`).join("") || '<div class="hint">Keine Spulen.</div>'}</div>
+      <div class="row"><div><label class="lbl2">Format</label><select data-a="fmt"><option value="single">Einzeletikett 50 × 30 mm (Etikettendrucker)</option><option value="l7159">Avery Zweckform L7159 (A4, 24 × 63,5 × 33,9 mm)</option></select></div>
+      <div data-skip><label class="lbl2">Bogen beginnt bei Etikett</label><select data-a="skip">${Array.from({ length: 24 }, (_, i) => `<option value="${i}">Nr. ${i + 1}${i ? ` (${i} schon benutzt)` : ""}</option>`).join("")}</select></div></div>
+      <div class="hint" data-l7159>Beim Drucken „Tatsächliche Größe“ bzw. Skalierung 100 % wählen, Kopf- und Fußzeilen aus. Die Etiketten werden zeilenweise von links oben gefüllt.</div>
+      <div class="actions left"><button class="outline" data-a="all">Alle wählen</button></div>
+      <div class="pick">${list.map((s) => `<label class="item" style="cursor:pointer"><input type="checkbox" value="${esc(s.id)}" ${pre.includes(s.id) ? "checked" : ""}>${swatch(s.color, 24)}<div class="main"><div class="t">${esc(s.code)} · ${esc(spoolTitle(s))}</div></div></label>`).join("") || '<div class="hint">Keine Spulen.</div>'}</div>
       <div class="actions"><button data-a="close">Abbrechen</button><button class="primary" data-a="print">Drucken</button></div>`);
+    const fmt = d.querySelector("[data-a=fmt]");
+    fmt.value = localStorage.getItem("filament-labelfmt") || "l7159";
+    const sync = () => { const a4 = fmt.value === "l7159"; d.querySelector("[data-skip]").hidden = !a4; d.querySelector("[data-l7159]").hidden = !a4; localStorage.setItem("filament-labelfmt", fmt.value); };
+    fmt.onchange = sync;
+    sync();
     d.querySelector("[data-a=all]").onclick = () => d.querySelectorAll(".pick input").forEach((c) => (c.checked = true));
     d.querySelector("[data-a=close]").onclick = () => this._close();
     d.querySelector("[data-a=print]").onclick = () => {
       const ids = [...d.querySelectorAll(".pick input:checked")].map((c) => c.value);
       if (!ids.length) return this._toast("Keine Spule gewählt");
-      printLabels(ids.map((i) => this.spool(i)), d.querySelector("[data-a=fmt]").value);
+      printLabels(ids.map((i) => this.spool(i)), fmt.value, parseInt(d.querySelector("[data-a=skip]").value, 10));
     };
   }
 
