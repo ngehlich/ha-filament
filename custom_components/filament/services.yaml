@@ -1,0 +1,108 @@
+add_spool:
+  fields:
+    material:
+      required: true
+      example: PETG
+      selector: {text: {}}
+    vendor:
+      example: Creality
+      selector: {text: {}}
+    name:
+      example: Schwarz
+      selector: {text: {}}
+    color:
+      example: "#000000"
+      selector: {text: {}}
+    initial_weight:
+      example: 1000
+      selector: {number: {min: 0, max: 10000, unit_of_measurement: g, mode: box}}
+    spool_weight:
+      example: 160
+      selector: {number: {min: 0, max: 2000, unit_of_measurement: g, mode: box}}
+    remaining:
+      selector: {number: {min: 0, max: 10000, unit_of_measurement: g, mode: box}}
+    diameter:
+      example: 1.75
+      selector: {number: {min: 1, max: 3, step: 0.01, unit_of_measurement: mm, mode: box}}
+    density:
+      selector: {number: {min: 0.5, max: 3, step: 0.01, unit_of_measurement: g/cm³, mode: box}}
+    price:
+      selector: {number: {min: 0, max: 1000, step: 0.01, unit_of_measurement: €, mode: box}}
+    barcode:
+      selector: {text: {}}
+    note:
+      selector: {text: {multiline: true}}
+    location:
+      example: "k2:box_1_slot_1"
+      selector: {text: {}}
+update_spool:
+  fields:
+    spool:
+      required: true
+      example: FIL-0001
+      selector: {text: {}}
+    material:
+      selector: {text: {}}
+    vendor:
+      selector: {text: {}}
+    name:
+      selector: {text: {}}
+    color:
+      selector: {text: {}}
+    initial_weight:
+      selector: {number: {min: 0, max: 10000, unit_of_measurement: g, mode: box}}
+    spool_weight:
+      selector: {number: {min: 0, max: 2000, unit_of_measurement: g, mode: box}}
+    remaining:
+      selector: {number: {min: 0, max: 10000, unit_of_measurement: g, mode: box}}
+    price:
+      selector: {number: {min: 0, max: 1000, step: 0.01, unit_of_measurement: €, mode: box}}
+    note:
+      selector: {text: {multiline: true}}
+    archived:
+      selector: {boolean: {}}
+remove_spool:
+  fields:
+    spool:
+      required: true
+      example: FIL-0001
+      selector: {text: {}}
+assign:
+  fields:
+    spool:
+      required: true
+      example: FIL-0001
+      selector: {text: {}}
+    printer:
+      example: k2
+      selector: {text: {}}
+    slot:
+      example: box_1_slot_2
+      selector: {text: {}}
+    location:
+      example: regal
+      selector: {text: {}}
+consume:
+  fields:
+    spool:
+      required: true
+      example: FIL-0001
+      selector: {text: {}}
+    grams:
+      selector: {number: {min: 0, max: 10000, step: 0.1, unit_of_measurement: g, mode: box}}
+    length_mm:
+      selector: {number: {min: 0, max: 1000000, unit_of_measurement: mm, mode: box}}
+    note:
+      selector: {text: {}}
+weigh:
+  fields:
+    spool:
+      required: true
+      example: FIL-0001
+      selector: {text: {}}
+    gross:
+      selector: {number: {min: 0, max: 10000, unit_of_measurement: g, mode: box}}
+list:
+  fields:
+    include_archived:
+      selector: {boolean: {}}

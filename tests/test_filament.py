@@ -1,0 +1,180 @@
+"""Tests der Filament-Integration."""
+from __future__ import annotations
+
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from custom_components.filament.const import DOMAIN
+from custom_components.filament.store import grams_from_mm
+
+K2 = "192.168.1.50"
+LEN = "sensor.creality_k2_used_material_length"
+STATUS = "sensor.creality_k2_print_status"
+ACTIVE = "sensor.creality_k2_active_filament_slot"
+
+
+def _printer(hass: HomeAssistant) -> None:
+    """Einen K2 mit CFS wie von ha_creality_ws im Register anlegen."""
+    src = MockConfigEntry(domain="ha_creality_ws", title="K2")
+    src.add_to_hass(hass)
+    dev = dr.async_get(hass).async_get_or_create(
+        config_entry_id=src.entry_id, identifiers={("ha_creality_ws", K2)}, name="K2", manufacturer="Creality"
+    )
+    dr.async_get(hass).async_update_device(dev.id, name_by_user="Creality K2")
+    reg = er.async_get(hass)
+
+    def ent(key: str, object_id: str, tk: str) -> None:
+        reg.async_get_or_create(
+            "sensor", "ha_creality_ws", f"{K2}-{key}", suggested_object_id=object_id,
+            device_id=dev.id, config_entry=src, translation_key=tk,
+        )
+
+    ent("print_status", "creality_k2_print_status", "print_status")
+    ent("used_material_length", "creality_k2_used_material_length", "used_material_length")
+    ent("active_filament_slot", "creality_k2_active_filament_slot", "active_filament_slot")
+    for s in range(4):
+        ent(f"cfs_box_1_slot_{s}_filament", f"creality_k2_cfs_box_1_slot_{s + 1}_filament", "cfs_slot_filament")
+    ent("cfs_box_0_slot_0_filament", "creality_k2_cfs_box_0_slot_1_filament", "cfs_slot_filament")
+
+
+async def _setup(hass: HomeAssistant, **opts) -> MockConfigEntry:
+    entry = MockConfigEntry(domain=DOMAIN, title="Filament", options={"low_threshold": 150, "auto_track": True, **opts})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def _set(hass, entity_id, state, attrs=None):
+    hass.states.async_set(entity_id, state, attrs)
+    await hass.async_block_till_done()
+
+
+async def _call(hass, service, **data):
+    return await hass.services.async_call(DOMAIN, service, data, blocking=True, return_response=True)
+
+
+def test_grams_from_mm():
+    # 1 m PLA 1,75 mm ≈ 2,98 g
+    assert round(grams_from_mm(1000, 1.75, 1.24), 2) == 2.98
+
+
+async def test_spool_crud_and_find(hass: HomeAssistant):
+    await _setup(hass)
+    res = await _call(hass, "add_spool", material="petg", vendor="Creality", name="Schwarz", spool_weight=160)
+    sp = res["spool"]
+    assert sp["id"] == "0001" and sp["code"] == "FIL-0001"
+    assert sp["material"] == "PETG" and sp["density"] == 1.27 and sp["remaining"] == 1000
+    # Etikett, kurze Nummer und Herstellercode finden die Spule
+    await _call(hass, "update_spool", spool="FIL-0001", barcode="4 0123 456")
+    for ref in ("FIL-0001", "fil-0001", "1", "40123456"):
+        r = await _call(hass, "update_spool", spool=ref, note="x")
+        assert r["spool"]["id"] == "0001"
+    with pytest.raises(ServiceValidationError):
+        await _call(hass, "update_spool", spool="FIL-0099", note="x")
+
+    await _call(hass, "weigh", spool="FIL-0001", gross=660)
+    assert hass.data[DOMAIN].store.spools["0001"]["remaining"] == 500
+    await _call(hass, "consume", spool="FIL-0001", grams=20)
+    assert hass.data[DOMAIN].store.spools["0001"]["remaining"] == 480
+
+
+async def test_weigh_from_scale(hass: HomeAssistant):
+    hass.states.async_set("sensor.waage", "910")
+    await _setup(hass, scale_entity="sensor.waage")
+    await _call(hass, "add_spool", material="PLA", spool_weight=210)
+    await _call(hass, "weigh", spool="0001")
+    assert hass.data[DOMAIN].store.spools["0001"]["remaining"] == 700
+
+
+async def test_tracker_books_per_active_slot(hass: HomeAssistant):
+    _printer(hass)
+    hass.states.async_set(LEN, "100.0")
+    hass.states.async_set(STATUS, "completed", {"file": "/mnt/old.gcode"})
+    await _setup(hass)
+    rt = hass.data[DOMAIN]
+    assert [p.key for p in rt.printers] == ["k2"]
+    assert rt.printers[0].slots == ["box_1_slot_1", "box_1_slot_2", "box_1_slot_3", "box_1_slot_4", "extern"]
+
+    black = (await _call(hass, "add_spool", material="PETG", name="Schwarz"))["spool"]
+    white = (await _call(hass, "add_spool", material="PETG", name="Weiß"))["spool"]
+    await _call(hass, "assign", spool=black["code"], printer="k2", slot="box_1_slot_1")
+    await _call(hass, "assign", spool=white["code"], printer="K2", slot="box_1_slot_2")
+    assert hass.states.get("sensor.filament_k2_slot_1").state == "1000"
+
+    # Neuer Druck: Zähler beginnt wieder klein
+    await _set(hass, STATUS, "printing", {"file": "/mnt/teil.gcode"})
+    await _set(hass, ACTIVE, "box_1_slot_1")
+    await _set(hass, LEN, "0.0")
+    await _set(hass, LEN, "100.0")  # 1 m schwarz
+    await _set(hass, ACTIVE, "unknown")  # Zwischendurch unbekannt: letzter Slot gilt
+    await _set(hass, LEN, "200.0")  # noch 1 m schwarz
+    await _set(hass, ACTIVE, "box_1_slot_2")
+    await _set(hass, LEN, "500.0")  # 3 m weiß
+    await _set(hass, LEN, "unavailable")  # Drucker kurz weg
+    await _set(hass, LEN, "500.0")
+    await _set(hass, STATUS, "completed", {"file": "/mnt/teil.gcode"})
+    await hass.async_block_till_done()
+
+    store = rt.store
+    g1 = grams_from_mm(1000, 1.75, 1.27)
+    assert store.spools[black["id"]]["remaining"] == pytest.approx(1000 - 2 * g1, abs=0.05)
+    assert store.spools[white["id"]]["remaining"] == pytest.approx(1000 - 3 * g1, abs=0.05)
+    job = store.jobs[-1]
+    assert job["file"] == "teil.gcode" and job["status"] == "completed" and job["mm"] == 5000
+    # Status springt nach Ende kurz zurück auf printing (passiert beim K2): kein neuer Auftrag
+    await _set(hass, STATUS, "printing", {"file": "/mnt/teil.gcode"})
+    await _set(hass, STATUS, "completed", {"file": "/mnt/teil.gcode"})
+    await hass.async_block_till_done()
+    assert store.jobs[-1]["id"] == job["id"]
+
+
+async def test_unassigned_usage_and_gcode(hass: HomeAssistant):
+    _printer(hass)
+    hass.states.async_set(LEN, "0.0")
+    await _setup(hass)
+    rt = hass.data[DOMAIN]
+    await _set(hass, STATUS, "printing", {"file": "/mnt/a.gcode"})
+    await _set(hass, ACTIVE, "box_1_slot_3")
+    await _set(hass, LEN, "1000.0")  # 10 m, Slot 3 ohne Spule
+    await hass.async_block_till_done()
+    job = rt.store.jobs[-1]
+    assert job["usage"][0]["spool"] is None and job["usage"][0]["mm"] == 10000
+
+    sp = (await _call(hass, "add_spool", material="PLA"))["spool"]
+    await rt.store.async_book_unassigned(job["id"], "box_1_slot_3", sp["id"])
+    assert rt.store.spools[sp["id"]]["remaining"] == pytest.approx(1000 - grams_from_mm(10000, 1.75, 1.24), abs=0.05)
+
+    await rt.store.async_book_gcode("b.gcode", [{"spool": sp["id"], "grams": 12.5}])
+    assert rt.store.jobs[-1]["source"] == "gcode"
+    assert rt.store.spools[sp["id"]]["remaining"] == pytest.approx(1000 - grams_from_mm(10000, 1.75, 1.24) - 12.5, abs=0.05)
+
+
+async def test_low_event(hass: HomeAssistant):
+    await _setup(hass)
+    events = []
+    hass.bus.async_listen("filament_low", lambda e: events.append(e))
+    await _call(hass, "add_spool", material="PLA", remaining=200)
+    await _call(hass, "consume", spool="1", grams=40)
+    await _call(hass, "consume", spool="1", grams=40)
+    await hass.async_block_till_done()
+    assert len(events) == 1 and events[0].data["code"] == "FIL-0001"
+    assert hass.states.get("sensor.filament_spulen_fast_leer").state == "1"
+
+
+async def test_assign_moves_previous_spool_to_shelf(hass: HomeAssistant):
+    _printer(hass)
+    await _setup(hass)
+    a = (await _call(hass, "add_spool", material="PLA"))["spool"]
+    b = (await _call(hass, "add_spool", material="PLA"))["spool"]
+    await _call(hass, "assign", spool=a["id"], location="k2:extern")
+    await _call(hass, "assign", spool=b["id"], location="k2:extern")
+    store = hass.data[DOMAIN].store
+    assert store.spools[a["id"]]["location"] == "regal"
+    assert store.spools[b["id"]]["location"] == "k2:extern"
+    with pytest.raises(ServiceValidationError):
+        await _call(hass, "assign", spool=a["id"], location="k9:extern")

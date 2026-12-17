@@ -1,0 +1,37 @@
+# Filament für Home Assistant
+
+Spulenlager und Filamentverbrauch für 3D-Drucker, mit eigenen Barcode-Etiketten.
+Gedacht für Creality K1/K2 (Integration [ha_creality_ws](https://github.com/3dg1luk43/ha_creality_ws)), funktioniert aber auch ohne Drucker-Anbindung (G-Code oder von Hand).
+
+## Was es kann
+
+- **Spulenlager** mit Material, Hersteller, Farbe, Netto-/Leergewicht, Preis, Notiz. Jede Spule bekommt eine Nummer `FIL-0001`, `FIL-0002` …
+- **Etiketten** mit Code-128-Barcode drucken (Einzeletikett 50 × 30 mm oder A4-Bogen 3 × 8). Kleben, scannen, fertig: auch Fremdspulen ohne RFID.
+- **Scannen** mit Handykamera (live über HTTPS, sonst per Foto) oder per Handscanner (Tastatur-Modus). Herstellercodes (EAN) lassen sich zusätzlich hinterlegen.
+- **Einlegen**: Spule einem Drucker-Slot zuordnen (K2: CFS-Slots 1–4 + extern, K1: extern). Drucker und Slots werden automatisch erkannt.
+- **Verbrauch automatisch**: Jeder Zuwachs von „Used Material Length“ wird sofort der Spule im gerade aktiven Slot abgezogen (Länge → Gramm über Durchmesser und Dichte). Mehrfarbdrucke mit dem CFS werden damit richtig aufgeteilt. Lief ein Druck aus einem leeren Slot, lässt sich der Verbrauch im Verlauf nachträglich einer Spule zuordnen.
+- **G-Code / 3MF**: Datei auswählen, die App liest den Verbrauch je Filament aus (OrcaSlicer, Creality Print, Bambu Studio, PrusaSlicer, Cura) und bucht ihn auf die gewählten Spulen. Die Datei wird nur im Browser gelesen.
+- **Waage**: Gesamtgewicht von einem Waage-Sensor übernehmen, Leergewicht der Spule wird abgezogen.
+
+## Entitäten
+
+| Entität | Inhalt |
+|---|---|
+| `sensor.filament_<drucker>_slot_<n>` / `_extern` | Rest (g) der eingelegten Spule, Attribute Code, Material, Farbe, % |
+| `sensor.filament_<drucker>_letzter_druck` | Verbrauch (g) des letzten Druckauftrags |
+| `sensor.filament_bestand` | Filament im Lager gesamt (g), Attribut je Material |
+| `sensor.filament_spulen_fast_leer` | Anzahl Spulen unter der Warnschwelle |
+
+Ereignisse: `filament_low` (Spule unterschreitet die Warnschwelle), `filament_job_finished` (Druck beendet, mit Verbrauch je Spule).
+
+Aktionen: `filament.add_spool`, `update_spool`, `remove_spool`, `assign`, `consume`, `weigh`, `list`.
+
+## Installation
+
+HACS → Benutzerdefinierte Repositories → dieses Repository (Typ Integration) → installieren → Home Assistant neu starten → Integration „Filament“ hinzufügen. Optional Waage, Warnschwelle und automatische Abbuchung unter „Konfigurieren“.
+
+Daten liegen in `/config/.storage/filament` und sind Teil jeder Sicherung.
+
+## Lizenz
+
+GPL-3.0. Enthält zxing-wasm (MIT) für den Kamera-Scanner.

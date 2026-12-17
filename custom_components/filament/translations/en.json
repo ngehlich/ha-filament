@@ -1,0 +1,38 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Filament",
+        "description": "Spool inventory and filament usage. Printers from the Creality integration are detected automatically.",
+        "data": {
+          "scale_entity": "Scale (gross weight in g)",
+          "low_threshold": "Warn below (g remaining)",
+          "auto_track": "Book usage automatically from printers"
+        },
+        "data_description": {
+          "scale_entity": "Filament scale sensor. The empty spool weight is subtracted.",
+          "auto_track": "Off: book usage only via G-code or manually."
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Filament is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Filament",
+        "data": {
+          "scale_entity": "Scale (gross weight in g)",
+          "low_threshold": "Warn below (g remaining)",
+          "auto_track": "Book usage automatically from printers"
+        },
+        "data_description": {
+          "scale_entity": "Filament scale sensor. The empty spool weight is subtracted.",
+          "auto_track": "Off: book usage only via G-code or manually."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,1030 @@
+/* Filament – Seitenleisten-App für Home Assistant (Spulenlager, Barcode-Etiketten, Verbrauch). */
+"use strict";
+
+/* ---------- Code 128 ---------- */
+/* ---------- Code 128 (B, bzw. C für reine Ziffernfolgen gerader Länge) ---------- */
+const C128 = [
+  "212222","222122","222221","121223","121322","131222","122213","122312","132212","221213",
+  "221312","231212","112232","122132","122231","113222","123122","123221","223211","221132",
+  "221231","213212","223112","312131","311222","321122","321221","312212","322112","322211",
+  "212123","212321","232121","111323","131123","131321","112313","132113","132311","211313",
+  "231113","231311","112133","112331","132131","113123","113321","133121","313121","211331",
+  "231131","213113","213311","213131","311123","311321","331121","312113","312311","332111",
+  "314111","221411","431111","111224","111422","121124","121421","141122","141221","112214",
+  "112412","122114","122411","142112","142211","241211","221114","413111","241112","134111",
+  "111242","121142","121241","114212","124112","124211","411212","421112","421211","212141",
+  "214121","412121","111143","111341","131141","114113","114311","411113","411311","113141",
+  "114131","311141","411131","211412","211214","211232","2331112",
+];
+
+function code128(text) {
+  let codes;
+  if (/^(\d\d)+$/.test(text)) {
+    codes = [105];
+    for (let i = 0; i < text.length; i += 2) codes.push(parseInt(text.substr(i, 2), 10));
+  } else {
+    codes = [104];
+    for (const ch of text) {
+      const c = ch.charCodeAt(0);
+      if (c < 32 || c > 126) return null; // nicht darstellbar
+      codes.push(c - 32);
+    }
+  }
+  let sum = codes[0];
+  for (let i = 1; i < codes.length; i++) sum += codes[i] * i;
+  codes.push(sum % 103, 106);
+  return codes.map((c) => C128[c]).join("");
+}
+
+function barcodeSvg(text) {
+  const pattern = code128(text);
+  if (!pattern) return "";
+  const quiet = 10;
+  let x = quiet;
+  let rects = "";
+  [...pattern].forEach((w, i) => {
+    w = +w;
+    if (i % 2 === 0) rects += `<rect x="${x}" y="0" width="${w}" height="60"/>`;
+    x += w;
+  });
+  const width = x + quiet;
+  return `<svg viewBox="0 0 ${width} 60" preserveAspectRatio="none" class="barcode" role="img" aria-label="Barcode ${esc(text)}"><rect width="${width}" height="60" fill="#fff"/><g fill="#000">${rects}</g></svg>`;
+}
+
+/* ---------- QR-Code (Byte-Modus, Fehlerkorrektur M, Version 1–40) ---------- */
+
+/* ---------- Scanner (Kamera live oder Foto) ---------- */
+const SCAN_BASE = "/filament_static/scanner";
+let zxingReady = null;
+function loadZxing(version) {
+  if (!zxingReady)
+    zxingReady = new Promise((resolve, reject) => {
+      if (window.ZXingWASM) return resolve(window.ZXingWASM);
+      const s = document.createElement("script");
+      s.src = `${SCAN_BASE}/zxing-reader.js?v=${version}`;
+      s.onload = () => {
+        window.ZXingWASM.setZXingModuleOverrides({
+          locateFile: (p, prefix) => (p.endsWith(".wasm") ? `${SCAN_BASE}/zxing_reader.wasm?v=${version}` : prefix + p),
+        });
+        resolve(window.ZXingWASM);
+      };
+      s.onerror = () => { zxingReady = null; reject(new Error("Scanner konnte nicht geladen werden")); };
+      document.head.appendChild(s);
+    });
+  return zxingReady;
+}
+async function decodeImage(input, version) {
+  const z = await loadZxing(version);
+  const res = await z.readBarcodes(input, { tryHarder: true, maxNumberOfSymbols: 1 });
+  const hit = res.find((r) => r.isValid && r.text);
+  return hit ? { text: hit.text, type: /QR|Aztec|DataMatrix|PDF417|Maxi/i.test(hit.format) ? "qr" : "barcode" } : null;
+}
+const canLiveScan = () => window.isSecureContext && !!navigator.mediaDevices?.getUserMedia;
+
+/* ---------- Helfer ---------- */
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+const fmtG = (g) => (g === null || g === undefined ? "–" : `${Math.round(g).toLocaleString("de-DE")} g`);
+const fmtDT = (iso) => (iso ? new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
+const pct = (s) => (s.initial_weight ? Math.max(0, Math.min(100, Math.round(((s.remaining || 0) / s.initial_weight) * 100))) : 0);
+const MATERIALS = ["PLA", "PLA+", "PLA Matte", "PLA Silk", "PLA-CF", "PETG", "PETG-CF", "ABS", "ASA", "TPU", "PA", "PA-CF", "PC", "PVA", "HIPS"];
+const DENS = { "PLA": 1.24, "PLA+": 1.24, "PLA-CF": 1.29, "SILK": 1.24, "PETG": 1.27, "PETG-CF": 1.3, "PET": 1.27, "ABS": 1.04, "ASA": 1.07, "TPU": 1.21, "PA": 1.14, "PA-CF": 1.2, "PC": 1.2, "PVA": 1.23, "HIPS": 1.04 };
+const densityFor = (m) => {
+  const k = String(m || "").trim().toUpperCase().replace(/ /g, "-");
+  if (DENS[k]) return DENS[k];
+  const hit = Object.keys(DENS).find((n) => k.startsWith(n));
+  return hit ? DENS[hit] : 1.24;
+};
+const gramsFromMm = (mm, d = 1.75, rho = 1.24) => (mm * Math.PI * (d / 2) ** 2 * rho) / 1000;
+const hexRgb = (h) => {
+  const m = /^#?([0-9a-f]{6})/i.exec(h || "");
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
+const colorDist = (a, b) => {
+  const x = hexRgb(a), y = hexRgb(b);
+  return x && y ? Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) : 999;
+};
+const swatch = (c, size = 36) =>
+  `<span class="sw" style="--c:${esc(c || "#888")};width:${size}px;height:${size}px"></span>`;
+const spoolTitle = (s) => [s.material, s.vendor, s.name].filter(Boolean).join(" · ");
+
+/* ---------- G-Code / 3MF auslesen (im Browser, die Datei verlässt das Gerät nicht) ---------- */
+function parseGcodeText(text) {
+  const grab = (re) => { const m = re.exec(text); return m ? m[1].trim() : null; };
+  const nums = (s) => (s ? s.split(/[,;]/).map((x) => parseFloat(x)).filter((x) => !Number.isNaN(x)) : []);
+  const list = (s) => (s ? s.split(";").map((x) => x.trim().replace(/^"|"$/g, "")) : []);
+  let grams = nums(grab(/^;\s*filament used \[g\]\s*=\s*(.+)$/m));
+  const mm = nums(grab(/^;\s*filament used \[mm\]\s*=\s*(.+)$/m));
+  const types = list(grab(/^;\s*filament_type\s*=\s*(.+)$/m));
+  const colors = list(grab(/^;\s*(?:filament_colou?r|extruder_colou?r)\s*=\s*(.+)$/m));
+  const dens = nums(grab(/^;\s*filament_density\s*=\s*(.+)$/m));
+  const diam = nums(grab(/^;\s*filament_diameter\s*=\s*(.+)$/m));
+  if (!grams.length) {
+    const total = grab(/^;\s*total filament (?:weight|used) \[g\]\s*[:=]\s*([\d.]+)/m) || grab(/^;\s*Filament weight\s*[:=]\s*\[?([\d.]+)/mi);
+    if (total) grams = [parseFloat(total)];
+  }
+  if (!grams.length && mm.length) grams = mm.map((l, i) => gramsFromMm(l, diam[i] || 1.75, dens[i] || densityFor(types[i])));
+  if (!grams.length) {
+    const m = grab(/^;\s*Filament used:\s*([\d.]+)\s*m/mi); // Cura / ältere Creality-Slicer
+    if (m) grams = [gramsFromMm(parseFloat(m) * 1000, diam[0] || 1.75, dens[0] || densityFor(types[0]))];
+  }
+  return grams
+    .map((g, i) => ({ index: i, grams: g, mm: mm[i] || null, type: types[i] || types[0] || null, color: colors[i] || null }))
+    .filter((f) => f.grams > 0.05);
+}
+
+async function readZip(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const dv = new DataView(buf.buffer);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error("Keine gültige 3MF-Datei");
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const entries = {};
+  for (let n = 0; n < count; n++) {
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+    const off = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nlen));
+    entries[name] = { method, csize, off };
+    p += 46 + nlen + xlen + clen;
+  }
+  const read = async (name) => {
+    const e = entries[name];
+    if (!e) return null;
+    const start = e.off + 30 + dv.getUint16(e.off + 26, true) + dv.getUint16(e.off + 28, true);
+    const data = buf.subarray(start, start + e.csize);
+    if (e.method === 0) return new TextDecoder().decode(data);
+    const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    return await new Response(stream).text();
+  };
+  return { names: Object.keys(entries), read };
+}
+
+async function parseSlicedFile(file) {
+  if (/\.3mf$/i.test(file.name)) {
+    const zip = await readZip(file);
+    const info = await zip.read("Metadata/slice_info.config");
+    if (info) {
+      const doc = new DOMParser().parseFromString(info, "application/xml");
+      const fil = [...doc.querySelectorAll("plate filament")].map((f, i) => ({
+        index: parseInt(f.getAttribute("id") || i + 1, 10) - 1,
+        grams: parseFloat(f.getAttribute("used_g") || "0"),
+        mm: parseFloat(f.getAttribute("used_m") || "0") * 1000 || null,
+        type: f.getAttribute("type"),
+        color: f.getAttribute("color"),
+      }));
+      const merged = {};
+      for (const f of fil) {
+        if (merged[f.index]) { merged[f.index].grams += f.grams; merged[f.index].mm = (merged[f.index].mm || 0) + (f.mm || 0); }
+        else merged[f.index] = { ...f };
+      }
+      const out = Object.values(merged).filter((f) => f.grams > 0.05);
+      if (out.length) return out;
+    }
+    const g = zip.names.find((n) => /\.gcode$/i.test(n));
+    if (g) return parseGcodeText(await zip.read(g));
+    throw new Error("Keine Verbrauchsdaten in der 3MF-Datei (nur geslicte Dateien enthalten sie)");
+  }
+  const head = await file.slice(0, 1024 * 1024).text();
+  const tail = file.size > 1024 * 1024 ? await file.slice(Math.max(0, file.size - 1024 * 1024)).text() : "";
+  return parseGcodeText(head + "\n" + tail);
+}
+
+/* ---------- Etiketten ---------- */
+function labelHtml(s) {
+  return `<div class="lbl"><div class="top"><span class="sw" style="background:${esc(s.color || "#fff")}"></span>
+    <div class="txt"><b>${esc(s.code)}</b><span>${esc(s.material || "")} ${esc(s.vendor || "")}</span><span>${esc(s.name || "")}</span></div></div>
+    ${barcodeSvg(s.code)}</div>`;
+}
+function printLabels(spools, format) {
+  const single = format === "single";
+  const css = single
+    ? "@page{size:50mm 30mm;margin:0}body{margin:0}.lbl{width:50mm;height:30mm;page-break-after:always;padding:2mm 3mm;box-sizing:border-box}"
+    : "@page{size:A4;margin:8mm 0 0 0}body{margin:0;display:grid;grid-template-columns:repeat(3,70mm);grid-auto-rows:37mm}.lbl{padding:4mm 5mm;box-sizing:border-box;overflow:hidden}";
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Etiketten</title><style>
+    ${css}
+    *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    body{font-family:Arial,Helvetica,sans-serif;color:#000}
+    .lbl{display:flex;flex-direction:column;justify-content:space-between}
+    .top{display:flex;gap:2mm;align-items:center}
+    .sw{width:6mm;height:6mm;border:0.3mm solid #000;border-radius:50%;flex:none}
+    .txt{display:flex;flex-direction:column;line-height:1.1;font-size:${single ? "2.6mm" : "3mm"};min-width:0}
+    .txt b{font-size:${single ? "3.6mm" : "4.2mm"};letter-spacing:.03em}
+    .txt span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .barcode{width:100%;height:${single ? "11mm" : "14mm"};display:block}
+  </style></head><body>${spools.map(labelHtml).join("")}</body></html>`;
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+  document.body.appendChild(frame);
+  frame.contentDocument.open();
+  frame.contentDocument.write(html);
+  frame.contentDocument.close();
+  setTimeout(() => {
+    frame.contentWindow.focus();
+    frame.contentWindow.print();
+    setTimeout(() => frame.remove(), 60000);
+  }, 300);
+}
+
+const STYLE = `
+:host{display:block;min-height:100vh;background:var(--primary-background-color);color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,Roboto,system-ui,sans-serif)}
+header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:4px;height:56px;padding:0 8px 0 12px;background:var(--app-header-background-color,var(--primary-color));color:var(--app-header-text-color,#fff)}
+header h1{flex:1;margin:0 0 0 4px;font-size:20px;font-weight:400}
+header button{color:inherit}
+button{font:inherit;cursor:pointer;border:none;background:none;color:var(--primary-color);padding:8px 12px;border-radius:8px}
+button:disabled{opacity:.5;cursor:default}
+button.icon{padding:8px;display:inline-flex}
+button.primary{background:var(--primary-color);color:var(--text-primary-color,#fff)}
+button.outline{border:1px solid var(--divider-color)}
+button.danger{color:var(--error-color,#db4437)}
+nav{position:sticky;top:56px;z-index:1;display:flex;background:var(--app-header-background-color,var(--primary-color));color:var(--app-header-text-color,#fff);padding:0 8px;overflow-x:auto}
+nav button{color:inherit;opacity:.75;border-radius:0;border-bottom:3px solid transparent;padding:10px 14px;white-space:nowrap}
+nav button.on{opacity:1;border-bottom-color:currentColor}
+main{max-width:980px;margin:0 auto;padding:12px 16px 96px}
+.search{display:flex;gap:8px;margin-bottom:10px}
+.search input{flex:1;min-width:0;box-sizing:border-box;font:inherit;padding:10px 14px;border-radius:24px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.chip{border:1px solid var(--divider-color);border-radius:16px;padding:4px 12px;color:var(--primary-text-color)}
+.chip.on{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
+h2{font-size:14px;font-weight:500;color:var(--secondary-text-color);margin:18px 4px 8px;text-transform:uppercase;letter-spacing:.04em;display:flex;align-items:center;gap:8px}
+h2 small{text-transform:none;letter-spacing:0;font-weight:400}
+.list{display:flex;flex-direction:column;gap:8px}
+.item{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px;padding:10px 14px;color:var(--primary-text-color);box-sizing:border-box}
+.item .main{flex:1;min-width:0}
+.item .t{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .sub{font-size:13px;color:var(--secondary-text-color);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .amount{font-size:16px;font-weight:500;white-space:nowrap;text-align:right}
+.item .amount small{display:block;font-size:12px;font-weight:400;color:var(--secondary-text-color)}
+.item.low{border-color:rgba(255,166,0,.7);background:rgba(255,166,0,.10)}
+.item.arch{opacity:.6}
+.sw{display:inline-block;flex:none;border-radius:50%;background:var(--c);border:1px solid rgba(127,127,127,.6);box-shadow:inset 0 0 0 3px rgba(255,255,255,.25)}
+.bar{height:6px;border-radius:3px;background:var(--divider-color);overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--success-color,#43a047)}
+.bar.low i{background:var(--warning-color,#ffa600)}
+.bar.empty i{background:var(--error-color,#db4437)}
+.printers{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.card{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px;padding:12px}
+.card h3{margin:0 0 8px;font-size:18px;font-weight:500;display:flex;align-items:center;gap:8px}
+.card h3 .st{font-size:12px;font-weight:400;color:var(--secondary-text-color);margin-left:auto}
+.slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.slot{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;border:1px solid var(--divider-color);border-radius:10px;padding:8px;color:var(--primary-text-color);background:var(--primary-background-color);min-height:92px}
+.slot .lab{font-size:12px;color:var(--secondary-text-color)}
+.slot .nm{font-size:14px;line-height:1.2;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.slot .g{font-size:15px;font-weight:500}
+.slot.emptyslot{border-style:dashed;justify-content:center;align-items:center;color:var(--secondary-text-color)}
+.slot .row1{display:flex;align-items:center;gap:6px;width:100%}
+.slot .bar{width:100%}
+.fab{position:fixed;right:20px;bottom:20px;border-radius:16px;padding:16px 20px;box-shadow:0 3px 8px rgba(0,0,0,.3)}
+.empty{text-align:center;color:var(--secondary-text-color);padding:32px 0}
+.notice{background:rgba(255,166,0,.14);border:1px solid rgba(255,166,0,.6);border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}
+.notice.info{background:rgba(3,169,244,.10);border-color:rgba(3,169,244,.5)}
+dialog{border:none;border-radius:16px;padding:0;width:min(560px,calc(100vw - 24px));max-height:calc(100vh - 24px);background:var(--card-background-color);color:var(--primary-text-color)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+.dlg{padding:20px}
+.dlg h3{margin:0 0 4px;font-size:22px;font-weight:400;display:flex;align-items:center;gap:12px}
+.dlg .meta{color:var(--secondary-text-color);margin-bottom:12px}
+.big{font-size:30px;font-weight:500;margin:10px 0 0}
+.big small{font-size:15px;font-weight:400;color:var(--secondary-text-color)}
+.codebox{background:#fff;border-radius:8px;padding:10px 12px 6px;margin:12px 0;text-align:center;color:#000}
+.barcode{width:100%;height:64px;display:block}
+.codetext{font-family:monospace;letter-spacing:.1em;margin-top:4px}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 12px;margin:12px 0}
+dt{color:var(--secondary-text-color)}dd{margin:0;word-break:break-word}
+.actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:16px}
+.actions.left{justify-content:flex-start}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.grid2 button{border:1px solid var(--divider-color);text-align:center}
+form label,.lbl2{display:block;margin:10px 0 0;font-size:13px;color:var(--secondary-text-color)}
+input,textarea,select{box-sizing:border-box;width:100%;font:inherit;padding:10px;border-radius:8px;border:1px solid var(--divider-color);background:var(--primary-background-color);color:var(--primary-text-color)}
+input[type=color]{padding:2px;height:44px}
+input[type=checkbox]{width:auto}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+.colorrow{display:grid;grid-template-columns:56px 1fr;gap:8px}
+.hist{font-size:14px;color:var(--secondary-text-color);margin:0;padding-left:18px}
+.hist li{margin:2px 0}
+.codeinput{display:flex;gap:6px;align-items:center}
+.codeinput input{flex:1;min-width:0}
+.scanbtn{border:1px solid var(--divider-color);border-radius:8px;padding:8px}
+.videobox{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:4/3;margin:12px 0}
+.videobox video{width:100%;height:100%;object-fit:cover;display:block}
+.videobox .frame{position:absolute;inset:30% 8%;border:3px solid rgba(255,255,255,.85);border-radius:12px;box-shadow:0 0 0 999px rgba(0,0,0,.25)}
+.scanmsg{color:var(--secondary-text-color);min-height:1.4em}
+.hint{font-size:12px;color:var(--secondary-text-color);margin-top:4px}
+.err{color:var(--error-color,#db4437);margin-top:8px}
+.job .use{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;border:1px solid var(--divider-color);border-radius:14px;padding:2px 10px 2px 4px;color:var(--primary-text-color);background:var(--primary-background-color)}
+.pill.open{border-color:rgba(255,166,0,.8);background:rgba(255,166,0,.12)}
+.pick{display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;margin-top:8px}
+.pick .item{padding:8px 10px}
+.gfil{border:1px solid var(--divider-color);border-radius:10px;padding:10px;margin-top:10px}
+.gfil .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.drop{display:block;cursor:pointer;border:2px dashed var(--divider-color);border-radius:12px;padding:28px;text-align:center;color:var(--secondary-text-color)}
+.drop.over{border-color:var(--primary-color);color:var(--primary-color)}
+.scaleval{font-size:28px;font-weight:500;text-align:center;margin:10px 0}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#323232;color:#fff;padding:10px 18px;border-radius:8px;z-index:10;box-shadow:0 3px 8px rgba(0,0,0,.3)}
+@media (max-width:520px){.row3{grid-template-columns:1fr 1fr}.slots{grid-template-columns:repeat(2,1fr)}}
+`;
+
+const ICON = {
+  scan: '<svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M4 6h2v12H4zm3 0h1v12H7zm2 0h3v12H9zm4 0h1v12h-1zm3 0h2v12h-2zm3 0h1v12h-1zM2 2h5v2H4v3H2zm15 0h5v5h-2V4h-3zM2 17h2v3h3v2H2zm18 3v-3h2v5h-5v-2z"/></svg>',
+  back: '<svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11h12Z"/></svg>',
+  label: '<svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M5.5 7A1.5 1.5 0 1 0 5.5 4a1.5 1.5 0 0 0 0 3m15.91 4.58-9-9A2 2 0 0 0 11 2H4a2 2 0 0 0-2 2v7c0 .55.22 1.05.59 1.41l9 9c.36.36.86.59 1.41.59s1.05-.23 1.41-.59l7-7c.37-.36.59-.86.59-1.41s-.23-1.06-.59-1.42Z"/></svg>',
+};
+
+class FilamentPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this.d = { spools: [], printers: [], jobs: [], options: {} };
+    this.tab = localStorage.getItem("filament-tab") || "drucker";
+    this.query = "";
+    this.filter = "alle";
+    this.loaded = false;
+    this._keybuf = "";
+    this._keyt = 0;
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first) this._start();
+    else this._updateScale();
+  }
+  get hass() { return this._hass; }
+  set narrow(v) { this._narrow = v; this._renderHeader(); }
+
+  async _start() {
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style><header></header><nav></nav><main></main>
+      <button class="primary fab" id="add">+ Spule</button><dialog class="main"></dialog><dialog class="scan"></dialog>`;
+    this._renderHeader();
+    this.shadowRoot.getElementById("add").onclick = () => this._edit(null);
+    this.shadowRoot.querySelector("main").addEventListener("click", (e) => this._onMainClick(e));
+    this._onKey = (e) => this._keyScan(e);
+    window.addEventListener("keydown", this._onKey, true);
+    try {
+      await this._load();
+      this._unsub = await this.hass.connection.subscribeMessage(() => this._load(), { type: "filament/subscribe" });
+    } catch (e) {
+      this.shadowRoot.querySelector("main").innerHTML = `<div class="empty">Filament ist nicht eingerichtet: ${esc(e.message || e)}</div>`;
+      return;
+    }
+    const code = new URLSearchParams(location.search).get("spule");
+    if (code) this._openByCode(code);
+  }
+
+  disconnectedCallback() {
+    if (this._unsub) this._unsub();
+    this._unsub = null;
+    window.removeEventListener("keydown", this._onKey, true);
+    this._hass = null;
+  }
+
+  _renderHeader() {
+    const h = this.shadowRoot.querySelector("header");
+    if (!h) return;
+    const back = new URLSearchParams(location.search).get("back");
+    this._back = back && back.startsWith("/") && !back.startsWith("//") ? back : null;
+    const left = this._back
+      ? `<button class="icon" id="back" aria-label="Zurück">${ICON.back}</button>`
+      : this._narrow ? '<button class="icon" id="menu" aria-label="Menü">☰</button>' : "";
+    h.innerHTML = `${left}<h1>Filament</h1><button class="icon" id="labels" title="Etiketten drucken" aria-label="Etiketten drucken">${ICON.label}</button><button class="icon" id="scanbtn" title="Spule scannen" aria-label="Spule scannen">${ICON.scan}</button>`;
+    h.querySelector("#menu")?.addEventListener("click", () => this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true })));
+    h.querySelector("#back")?.addEventListener("click", () => {
+      history.pushState(null, "", this._back);
+      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+    });
+    h.querySelector("#scanbtn").onclick = () => this._scan((hit) => this._openByCode(hit.text));
+    h.querySelector("#labels").onclick = () => this._labelDialog();
+  }
+
+  _renderNav() {
+    const n = this.shadowRoot.querySelector("nav");
+    const open = this._openUsage().length;
+    const tabs = [["drucker", "Drucker"], ["lager", "Lager"], ["verlauf", `Verlauf${open ? ` (${open})` : ""}`], ["gcode", "G-Code"]];
+    n.innerHTML = tabs.map(([k, t]) => `<button data-tab="${k}" class="${this.tab === k ? "on" : ""}">${esc(t)}</button>`).join("");
+    n.querySelectorAll("button").forEach((b) => (b.onclick = () => {
+      this.tab = b.dataset.tab;
+      localStorage.setItem("filament-tab", this.tab);
+      this._render();
+    }));
+  }
+
+  async _load() {
+    this.d = await this.hass.callWS({ type: "filament/data" });
+    this.loaded = true;
+    this._render();
+    if (this._refresh) this._refresh();
+  }
+
+  _toast(t) {
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.textContent = t;
+    this.shadowRoot.appendChild(el);
+    setTimeout(() => el.remove(), 2600);
+  }
+
+  async _ws(msg) {
+    try {
+      return await this.hass.callWS(msg);
+    } catch (e) {
+      this._toast(e.message || String(e));
+      throw e;
+    }
+  }
+
+  /* ---------- Daten-Helfer ---------- */
+  spool(id) { return this.d.spools.find((s) => s.id === id); }
+  locLabel(loc) {
+    if (!loc || loc === "regal") return "Regal";
+    const [pk, sk] = loc.split(":");
+    const p = this.d.printers.find((x) => x.key === pk);
+    const s = p?.slots.find((x) => x.key === sk);
+    return p ? `${p.name} · ${s ? s.label : sk}` : loc;
+  }
+  isLow(s) { return !s.archived && (s.remaining || 0) < (this.d.options.low || 0); }
+  _openUsage() {
+    const out = [];
+    for (const j of this.d.jobs) for (const u of j.usage || []) if (!u.spool && u.mm > 0) out.push({ job: j, use: u });
+    return out;
+  }
+  _printerState(p) {
+    const st = p.status && this.hass.states[p.status];
+    return st ? st.state : "";
+  }
+
+  /* ---------- Ansicht ---------- */
+  _render() {
+    if (!this.loaded) return;
+    this._renderNav();
+    const main = this.shadowRoot.querySelector("main");
+    this.shadowRoot.getElementById("add").hidden = this.tab !== "lager" && this.tab !== "drucker";
+    main.innerHTML = { drucker: () => this._viewPrinters(), lager: () => this._viewStock(), verlauf: () => this._viewJobs(), gcode: () => this._viewGcode() }[this.tab]();
+    if (this.tab === "lager") {
+      const inp = main.querySelector(".search input");
+      inp.addEventListener("input", (e) => { this.query = e.target.value; this._renderStockList(); });
+      this._renderStockList();
+    }
+    if (this.tab === "gcode") this._wireGcode();
+  }
+
+  _slotTile(p, slot) {
+    const s = this.d.spools.find((x) => x.location === slot.location);
+    if (!s) return `<button class="slot emptyslot" data-slot="${esc(slot.location)}"><span class="lab">${esc(slot.label)}</span><span>+ Spule</span></button>`;
+    const cls = s.remaining <= 0 ? "empty" : this.isLow(s) ? "low" : "";
+    return `<button class="slot" data-slot="${esc(slot.location)}"><span class="lab">${esc(slot.label)} · ${esc(s.code)}</span>
+      <span class="row1">${swatch(s.color, 22)}<span class="nm">${esc([s.material, s.name].filter(Boolean).join(" "))}</span></span>
+      <span class="g">${fmtG(s.remaining)}</span><span class="bar ${cls}"><i style="width:${pct(s)}%"></i></span></button>`;
+  }
+
+  _viewPrinters() {
+    if (!this.d.printers.length)
+      return `<div class="empty">Keine Drucker gefunden. Drucker der Integration „Creality“ (ha_creality_ws) werden automatisch erkannt.<br>Spulen lassen sich trotzdem im Lager führen und per G-Code abbuchen.</div>`;
+    const open = this._openUsage();
+    const warn = open.length ? `<div class="notice">${open.length} Verbrauch ohne Spule (Slot war leer). <button data-go="verlauf">Jetzt zuordnen</button></div>` : "";
+    const auto = this.d.options.auto ? "" : `<div class="notice info">Automatische Abbuchung ist aus. Verbrauch per G-Code oder von Hand buchen.</div>`;
+    return warn + auto + `<div class="printers">${this.d.printers.map((p) => {
+      const st = this._printerState(p);
+      const de = { printing: "druckt", paused: "pausiert", idle: "bereit", completed: "fertig", stopped: "abgebrochen", error: "Fehler", unavailable: "aus", off: "aus" }[st] || st;
+      return `<div class="card"><h3>${esc(p.name)}<span class="st">${esc(de)}</span></h3><div class="slots">${p.slots.map((s) => this._slotTile(p, s)).join("")}</div></div>`;
+    }).join("")}</div>`;
+  }
+
+  _viewStock() {
+    const f = [["alle", "Alle"], ["drucker", "Im Drucker"], ["regal", "Regal"], ["knapp", "Fast leer"], ["archiv", "Archiv"]];
+    return `<div class="search"><input type="search" placeholder="Suchen: FIL-0007, Material, Farbe, Hersteller …" value="${esc(this.query)}" autocomplete="off"></div>
+      <div class="chips">${f.map(([k, t]) => `<button class="chip ${this.filter === k ? "on" : ""}" data-filter="${k}">${t}</button>`).join("")}</div>
+      <div id="stocksum"></div><div class="list" id="stock"></div>`;
+  }
+
+  _renderStockList() {
+    const words = this.query.toLowerCase().split(/\s+/).filter(Boolean);
+    let list = this.d.spools.filter((s) => {
+      if (this.filter === "archiv") { if (!s.archived) return false; }
+      else if (s.archived) return false;
+      if (this.filter === "drucker" && s.location === "regal") return false;
+      if (this.filter === "regal" && s.location !== "regal") return false;
+      if (this.filter === "knapp" && !this.isLow(s)) return false;
+      if (!words.length) return true;
+      const hay = [s.code, s.id, s.material, s.vendor, s.name, s.color, s.note, s.barcode, this.locLabel(s.location)].filter(Boolean).join(" ").toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+    list.sort((a, b) => (a.material || "").localeCompare(b.material || "") || (a.name || "").localeCompare(b.name || "") || a.id.localeCompare(b.id));
+    const total = list.reduce((a, s) => a + (s.remaining || 0), 0);
+    this.shadowRoot.getElementById("stocksum").innerHTML = list.length ? `<div class="hint" style="margin:0 4px 8px">${list.length} Spulen · ${(total / 1000).toLocaleString("de-DE", { maximumFractionDigits: 1 })} kg</div>` : "";
+    this.shadowRoot.getElementById("stock").innerHTML = list.length
+      ? list.map((s) => this._spoolRow(s, "open")).join("")
+      : `<div class="empty">${this.d.spools.length ? "Nichts gefunden." : "Noch keine Spulen. Unten rechts „+ Spule“."}</div>`;
+  }
+
+  _spoolRow(s, action, extra = "") {
+    const cls = s.archived ? "arch" : this.isLow(s) ? "low" : "";
+    return `<button class="item ${cls}" data-${action}="${esc(s.id)}" ${extra}>${swatch(s.color)}
+      <div class="main"><div class="t">${esc(spoolTitle(s))}</div><div class="sub">${esc(s.code)} · ${esc(this.locLabel(s.location))}</div></div>
+      <div class="amount">${fmtG(s.remaining)}<small>${pct(s)} %</small></div></button>`;
+  }
+
+  _viewJobs() {
+    const jobs = [...this.d.jobs].reverse().filter((j) => (j.usage || []).length);
+    if (!jobs.length) return `<div class="empty">Noch keine Druckaufträge erfasst.</div>`;
+    return `<div class="list">${jobs.map((j) => {
+      const total = (j.usage || []).reduce((a, u) => a + (u.grams || 0), 0);
+      const p = this.d.printers.find((x) => x.key === j.printer);
+      const src = j.source === "gcode" ? "G-Code" : p ? p.name : j.printer;
+      const st = { "läuft": "läuft", completed: "fertig", stopped: "abgebrochen", error: "Fehler", gebucht: "gebucht" }[j.status] || j.status;
+      const uses = (j.usage || []).map((u) => {
+        const s = u.spool && this.spool(u.spool);
+        if (!u.spool) return `<button class="pill open" data-assign="${esc(j.id)}" data-aslot="${esc(u.slot)}">⚠ ${esc(this._slotName(j.printer, u.slot))}: ${(u.mm / 1000).toFixed(1)} m ohne Spule → zuordnen</button>`;
+        return `<button class="pill" data-open="${esc(u.spool)}">${swatch(s?.color, 18)}${esc(s ? s.code : "gelöscht")} · ${u.grams.toFixed(1)} g</button>`;
+      }).join("");
+      return `<div class="item job" style="display:block"><div style="display:flex;gap:8px;align-items:baseline"><div class="t" style="flex:1">${esc(j.file || "Druck")}</div><b>${total.toFixed(1)} g</b></div>
+        <div class="sub">${esc(src)} · ${esc(fmtDT(j.start))} · ${esc(st)}${j.mm ? ` · ${(j.mm / 1000).toFixed(1)} m` : ""}</div><div class="use">${uses}</div></div>`;
+    }).join("")}</div>`;
+  }
+  _slotName(pk, sk) {
+    const p = this.d.printers.find((x) => x.key === pk);
+    return p?.slots.find((x) => x.key === sk)?.label || sk;
+  }
+
+  _viewGcode() {
+    const auto = this.d.options.auto;
+    return `${auto ? `<div class="notice info">Drucke auf ${esc(this.d.printers.map((p) => p.name).join(" und ") || "den Druckern")} werden schon automatisch abgebucht. G-Code hier nur für Drucke nutzen, die nicht erfasst wurden (z. B. anderer Drucker), sonst zählt es doppelt.</div>` : ""}
+      <label class="drop" id="drop"><input type="file" accept=".gcode,.gco,.g,.3mf,.bgcode" hidden><div><b>G-Code oder 3MF auswählen</b><br>oder hierher ziehen</div><div class="hint">Die Datei wird nur im Browser gelesen (Kopf- und Endbereich), nicht hochgeladen.</div></label>
+      <div id="gres"></div>`;
+  }
+
+  _wireGcode() {
+    const drop = this.shadowRoot.getElementById("drop");
+    const inp = drop.querySelector("input");
+    inp.onchange = () => inp.files[0] && this._gcodeFile(inp.files[0]);
+    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+    drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+    drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) this._gcodeFile(e.dataTransfer.files[0]); });
+    if (this._gcode) this._renderGcode();
+  }
+
+  async _gcodeFile(file) {
+    const res = this.shadowRoot.getElementById("gres");
+    res.innerHTML = `<div class="empty">Lese ${esc(file.name)} …</div>`;
+    try {
+      const fil = await parseSlicedFile(file);
+      if (!fil.length) throw new Error("Keine Verbrauchsangabe gefunden. Unterstützt: OrcaSlicer, Creality Print, Bambu Studio, PrusaSlicer, Cura.");
+      const used = new Set();
+      const active = this.d.spools.filter((s) => !s.archived);
+      for (const f of fil) {
+        const cand = active
+          .filter((s) => !used.has(s.id))
+          .map((s) => ({ s, score: (f.type && s.material && s.material.toUpperCase().startsWith(String(f.type).toUpperCase().split(/[ -]/)[0]) ? 0 : 500) + colorDist(f.color, s.color) + (s.location === "regal" ? 50 : 0) }))
+          .sort((a, b) => a.score - b.score)[0];
+        f.spool = cand && cand.score < 600 ? cand.s.id : "";
+        if (f.spool) used.add(f.spool);
+      }
+      this._gcode = { file: file.name, fil };
+      this._renderGcode();
+    } catch (e) {
+      res.innerHTML = `<div class="err">${esc(e.message || e)}</div>`;
+    }
+  }
+
+  _renderGcode() {
+    const res = this.shadowRoot.getElementById("gres");
+    if (!res || !this._gcode) return;
+    const g = this._gcode;
+    const opts = (sel) => `<option value="">– keine Spule –</option>` + this.d.spools.filter((s) => !s.archived)
+      .map((s) => `<option value="${esc(s.id)}" ${s.id === sel ? "selected" : ""}>${esc(s.code)} · ${esc(spoolTitle(s))} (${fmtG(s.remaining)})</option>`).join("");
+    const total = g.fil.reduce((a, f) => a + f.grams, 0);
+    res.innerHTML = `<h2>${esc(g.file)} <small>${total.toFixed(1)} g</small></h2>
+      ${g.fil.map((f, i) => `<div class="gfil"><div class="hd">${swatch(f.color, 22)}<b>Filament ${f.index + 1}</b><span class="hint" style="margin:0">${esc(f.type || "")} ${esc(f.color || "")}</span><span style="margin-left:auto"><input type="number" step="0.1" min="0" data-gg="${i}" value="${f.grams.toFixed(1)}" style="width:90px;padding:6px"> g</span></div>
+        <select data-gs="${i}">${opts(f.spool)}</select></div>`).join("")}
+      <div class="actions"><button data-a="gclear">Verwerfen</button><button class="primary" data-a="gbook">Abbuchen</button></div>`;
+    res.querySelectorAll("[data-gs]").forEach((el) => (el.onchange = () => (g.fil[+el.dataset.gs].spool = el.value)));
+    res.querySelectorAll("[data-gg]").forEach((el) => (el.oninput = () => (g.fil[+el.dataset.gg].grams = parseFloat(el.value) || 0)));
+    res.querySelector("[data-a=gclear]").onclick = () => { this._gcode = null; res.innerHTML = ""; };
+    res.querySelector("[data-a=gbook]").onclick = async () => {
+      const parts = g.fil.filter((f) => f.spool && f.grams > 0).map((f) => ({ spool: f.spool, grams: f.grams, slot: `filament_${f.index + 1}` }));
+      if (!parts.length) return this._toast("Bitte mindestens einer Spule zuordnen");
+      await this._ws({ type: "filament/book_gcode", file: g.file, parts });
+      this._toast(`${parts.reduce((a, p) => a + p.grams, 0).toFixed(1)} g abgebucht`);
+      this._gcode = null;
+      res.innerHTML = "";
+    };
+  }
+
+  _onMainClick(e) {
+    const t = e.target.closest("button");
+    if (!t) return;
+    if (t.dataset.open) this._detail(t.dataset.open);
+    else if (t.dataset.slot) this._slotDialog(t.dataset.slot);
+    else if (t.dataset.filter) { this.filter = t.dataset.filter; this._render(); }
+    else if (t.dataset.go) { this.tab = t.dataset.go; this._render(); }
+    else if (t.dataset.assign) this._assignUsage(t.dataset.assign, t.dataset.aslot);
+  }
+
+  /* ---------- Dialoge ---------- */
+  _dlg(html, refresh) {
+    const d = this.shadowRoot.querySelector("dialog.main");
+    d.innerHTML = `<div class="dlg">${html}</div>`;
+    d.onclose = () => { this._refresh = null; };
+    if (!d.open) d.showModal();
+    this._refresh = refresh || null;
+    return d;
+  }
+  _close() {
+    const d = this.shadowRoot.querySelector("dialog.main");
+    this._refresh = null;
+    if (d.open) d.close();
+  }
+
+  _detail(id) {
+    const s = this.spool(id);
+    if (!s) return this._close();
+    const hist = [...(s.history || [])].reverse().slice(0, 12).map((h) => {
+      const k = { druck: "Druck", gcode: "G-Code", manuell: "Von Hand", gewogen: "Gewogen", korrektur: "Korrektur" }[h.kind] || h.kind;
+      const g = h.grams > 0 ? `−${h.grams.toFixed(1)} g` : h.grams < 0 ? `+${(-h.grams).toFixed(1)} g` : "±0 g";
+      return `<li>${esc(fmtDT(h.ts))} · ${esc(k)} ${g}${h.file ? ` · ${esc(h.file)}` : ""}${h.note ? ` · ${esc(h.note)}` : ""}</li>`;
+    }).join("");
+    const cls = s.remaining <= 0 ? "empty" : this.isLow(s) ? "low" : "";
+    const d = this._dlg(`<h3>${swatch(s.color, 40)}<span>${esc(spoolTitle(s))}</span></h3>
+      <div class="meta">${esc(s.code)} · ${esc(this.locLabel(s.location))}${s.archived ? " · archiviert" : ""}</div>
+      <div class="big">${fmtG(s.remaining)} <small>von ${fmtG(s.initial_weight)} · ${pct(s)} %</small></div>
+      <div class="bar ${cls}"><i style="width:${pct(s)}%"></i></div>
+      <div class="grid2">
+        <button data-a="put">${s.location === "regal" ? "In Drucker einlegen" : "Anderer Slot"}</button>
+        <button data-a="shelf" ${s.location === "regal" ? "disabled" : ""}>Ins Regal</button>
+        <button data-a="weigh">Wiegen</button>
+        <button data-a="use">Verbrauch buchen</button>
+        <button data-a="label">Etikett drucken</button>
+        <button data-a="edit">Bearbeiten</button>
+      </div>
+      <dl>
+        ${s.vendor ? `<dt>Hersteller</dt><dd>${esc(s.vendor)}</dd>` : ""}
+        <dt>Durchmesser</dt><dd>${esc(s.diameter)} mm · Dichte ${esc(s.density)} g/cm³</dd>
+        <dt>Leergewicht</dt><dd>${s.spool_weight != null ? fmtG(s.spool_weight) : "– (zum Wiegen nötig)"}</dd>
+        ${s.price != null ? `<dt>Preis</dt><dd>${s.price.toLocaleString("de-DE", { style: "currency", currency: "EUR" })}${s.initial_weight ? ` · ${(s.price / s.initial_weight * 1000).toLocaleString("de-DE", { style: "currency", currency: "EUR" })}/kg` : ""}</dd>` : ""}
+        ${s.barcode ? `<dt>Herstellercode</dt><dd>${esc(s.barcode)}</dd>` : ""}
+        ${s.purchased ? `<dt>Gekauft</dt><dd>${esc(s.purchased)}</dd>` : ""}
+        ${s.last_used ? `<dt>Zuletzt benutzt</dt><dd>${esc(fmtDT(s.last_used))}</dd>` : ""}
+        ${s.note ? `<dt>Notiz</dt><dd>${esc(s.note)}</dd>` : ""}
+      </dl>
+      ${hist ? `<div class="lbl2">Verlauf</div><ul class="hist">${hist}</ul>` : ""}
+      <div class="actions"><button data-a="arch">${s.archived ? "Wiederherstellen" : "Leer / archivieren"}</button><button class="danger" data-a="del">Löschen</button><button class="primary" data-a="close">Schließen</button></div>`,
+      () => this._detail(id));
+    const on = (a, f) => (d.querySelector(`[data-a=${a}]`).onclick = f);
+    on("close", () => this._close());
+    on("put", () => this._putDialog(s.id));
+    on("shelf", async () => { await this._ws({ type: "filament/assign", spool: s.id, location: "regal" }); this._toast("Ins Regal gelegt"); });
+    on("weigh", () => this._weighDialog(s.id));
+    on("use", () => this._useDialog(s.id));
+    on("label", () => printLabels([s], "single"));
+    on("edit", () => this._edit(s.id));
+    on("arch", async () => { await this._ws({ type: "filament/save", spool: s.id, archived: !s.archived }); });
+    on("del", async () => {
+      if (!confirm(`Spule ${s.code} endgültig löschen? Der Verlauf geht verloren. „Leer / archivieren“ behält ihn.`)) return;
+      await this._ws({ type: "filament/remove", spool: s.id });
+      this._close();
+    });
+  }
+
+  _putDialog(id) {
+    const s = this.spool(id);
+    const rows = this.d.printers.map((p) => `<div class="lbl2">${esc(p.name)}</div><div class="slots">${p.slots.map((sl) => {
+      const cur = this.d.spools.find((x) => x.location === sl.location);
+      return `<button class="slot ${cur ? "" : "emptyslot"}" data-loc="${esc(sl.location)}"><span class="lab">${esc(sl.label)}</span>${cur ? `<span class="row1">${swatch(cur.color, 18)}<span class="nm">${esc(cur.code)}</span></span><span class="hint">wird ins Regal gelegt</span>` : "<span>frei</span>"}</button>`;
+    }).join("")}</div>`).join("");
+    const d = this._dlg(`<h3>${swatch(s.color, 32)}${esc(s.code)} einlegen</h3>${rows || '<div class="empty">Keine Drucker erkannt.</div>'}
+      <div class="actions"><button data-a="back">Zurück</button></div>`);
+    d.querySelectorAll("[data-loc]").forEach((b) => (b.onclick = async () => {
+      await this._ws({ type: "filament/assign", spool: id, location: b.dataset.loc });
+      this._toast(`${s.code} → ${this.locLabel(b.dataset.loc)}`);
+      this._detail(id);
+    }));
+    d.querySelector("[data-a=back]").onclick = () => this._detail(id);
+  }
+
+  _slotDialog(loc) {
+    const cur = this.d.spools.find((x) => x.location === loc);
+    const shelf = this.d.spools.filter((s) => !s.archived && s.location === "regal");
+    const d = this._dlg(`<h3>${esc(this.locLabel(loc))}</h3>
+      ${cur ? `<div class="lbl2">Eingelegt</div><div class="pick">${this._spoolRow(cur, "open")}</div>` : `<div class="meta">Slot ist leer.</div>`}
+      <div class="actions left"><button class="primary" data-a="scan">${ICON.scan}&nbsp;Spule scannen</button>${cur ? '<button class="outline" data-a="out">Herausnehmen</button>' : ""}<button class="outline" data-a="new">Neue Spule</button></div>
+      <div class="lbl2">Oder aus dem Regal wählen</div>
+      <input type="search" placeholder="Suchen …" data-a="q">
+      <div class="pick" id="pick"></div>
+      <div class="actions"><button data-a="close">Schließen</button></div>`, () => this._slotDialog(loc));
+    const pick = d.querySelector("#pick");
+    const draw = (q = "") => {
+      const w = q.toLowerCase().split(/\s+/).filter(Boolean);
+      const list = shelf.filter((s) => w.every((x) => [s.code, s.material, s.vendor, s.name].filter(Boolean).join(" ").toLowerCase().includes(x)));
+      pick.innerHTML = list.length ? list.map((s) => this._spoolRow(s, "put")).join("") : `<div class="hint">Keine Spule im Regal.</div>`;
+    };
+    draw();
+    d.querySelector("[data-a=q]").oninput = (e) => draw(e.target.value);
+    const put = async (sid) => {
+      await this._ws({ type: "filament/assign", spool: sid, location: loc });
+      this._toast(`${this.spool(sid)?.code || sid} → ${this.locLabel(loc)}`);
+      this._close();
+    };
+    pick.onclick = (e) => { const b = e.target.closest("[data-put]"); if (b) put(b.dataset.put); };
+    d.querySelector(".pick")?.addEventListener("click", (e) => { const b = e.target.closest("[data-open]"); if (b) this._detail(b.dataset.open); });
+    d.querySelector("[data-a=scan]").onclick = () => this._scan(async (hit) => {
+      const s = this._findCode(hit.text);
+      if (!s) return this._unknownCode(hit.text, loc);
+      await put(s.id);
+    });
+    d.querySelector("[data-a=out]")?.addEventListener("click", async () => { await this._ws({ type: "filament/assign", spool: null, location: loc }); this._close(); });
+    d.querySelector("[data-a=new]").onclick = () => this._edit(null, { location: loc });
+    d.querySelector("[data-a=close]").onclick = () => this._close();
+  }
+
+  _scaleValue() {
+    const e = this.d.options.scale;
+    const st = e && this.hass.states[e];
+    if (!st || ["unavailable", "unknown"].includes(st.state)) return null;
+    const v = parseFloat(st.state);
+    return Number.isNaN(v) ? null : v;
+  }
+  _updateScale() {
+    const el = this.shadowRoot?.querySelector("[data-scale]");
+    if (!el) return;
+    const v = this._scaleValue();
+    el.textContent = v === null ? "Waage: kein Wert" : `${Math.round(v)} g`;
+    const s = this.spool(el.dataset.scale);
+    const net = this.shadowRoot.querySelector("[data-net]");
+    if (net && s && s.spool_weight != null && v !== null) net.textContent = `= ${Math.max(0, Math.round(v - s.spool_weight))} g Filament`;
+  }
+
+  _weighDialog(id) {
+    const s = this.spool(id);
+    const hasScale = !!this.d.options.scale;
+    const d = this._dlg(`<h3>${swatch(s.color, 32)}${esc(s.code)} wiegen</h3>
+      ${s.spool_weight == null ? `<div class="notice">Leergewicht der Spule fehlt. Trag es ein (z. B. von einer leeren Spule gleicher Marke).</div>` : ""}
+      <form>
+        <label>Leergewicht der Spule (g)</label><input name="spool_weight" type="number" step="1" min="0" value="${s.spool_weight ?? ""}" required>
+        ${hasScale ? `<div class="scaleval" data-scale="${esc(s.id)}"></div><div class="hint" style="text-align:center" data-net></div>` : `<div class="hint">Keine Waage eingestellt (Einstellungen → Geräte & Dienste → Filament → Konfigurieren). Gewicht von Hand eintragen.</div>`}
+        <label>Gesamtgewicht mit Spule (g)${hasScale ? " – leer lassen für Wert der Waage" : ""}</label><input name="gross" type="number" step="1" min="0">
+        <div class="actions"><button type="button" data-a="back">Zurück</button><button class="primary" type="submit">Übernehmen</button></div>
+      </form>`);
+    this._updateScale();
+    d.querySelector("[name=spool_weight]").oninput = (e) => { s.spool_weight = e.target.value === "" ? null : parseFloat(e.target.value); this._updateScale(); };
+    d.querySelector("[data-a=back]").onclick = () => this._detail(id);
+    d.querySelector("form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const sw = parseFloat(f.get("spool_weight"));
+      await this._ws({ type: "filament/save", spool: id, spool_weight: sw });
+      const gross = f.get("gross") === "" ? null : parseFloat(f.get("gross"));
+      const r = await this._ws({ type: "filament/weigh", spool: id, gross });
+      this._toast(`Rest: ${fmtG(r.spool.remaining)}`);
+      this._detail(id);
+    };
+  }
+
+  _useDialog(id) {
+    const s = this.spool(id);
+    const d = this._dlg(`<h3>${swatch(s.color, 32)}Verbrauch buchen</h3><div class="meta">${esc(s.code)} · Rest ${fmtG(s.remaining)}</div>
+      <form><div class="row"><div><label>Gramm</label><input name="grams" type="number" step="0.1" min="0" required autofocus></div>
+      <div><label>oder Meter</label><input name="m" type="number" step="0.01" min="0"></div></div>
+      <label>Notiz</label><input name="note" placeholder="z. B. Fehldruck, Druck am anderen Drucker">
+      <div class="actions"><button type="button" data-a="back">Zurück</button><button class="primary" type="submit">Abziehen</button></div></form>`);
+    const g = d.querySelector("[name=grams]"), m = d.querySelector("[name=m]");
+    m.oninput = () => { if (m.value) g.value = gramsFromMm(parseFloat(m.value) * 1000, s.diameter, s.density).toFixed(1); };
+    d.querySelector("[data-a=back]").onclick = () => this._detail(id);
+    d.querySelector("form").onsubmit = async (e) => {
+      e.preventDefault();
+      await this._ws({ type: "filament/consume", spool: id, grams: parseFloat(g.value), note: d.querySelector("[name=note]").value || null });
+      this._detail(id);
+    };
+  }
+
+  _assignUsage(jobId, slot) {
+    const job = this.d.jobs.find((j) => j.id === jobId);
+    const use = job?.usage.find((u) => u.slot === slot && !u.spool);
+    if (!use) return;
+    const list = this.d.spools.filter((s) => !s.archived);
+    const d = this._dlg(`<h3>Spule zuordnen</h3><div class="meta">${esc(job.file || "Druck")} · ${esc(this._slotName(job.printer, slot))} · ${(use.mm / 1000).toFixed(2)} m</div>
+      <div class="actions left"><button class="primary" data-a="scan">${ICON.scan}&nbsp;Scannen</button></div>
+      <div class="pick">${list.map((s) => this._spoolRow(s, "put")).join("")}</div>
+      <div class="actions"><button data-a="close">Abbrechen</button></div>`);
+    const book = async (sid) => {
+      const r = await this._ws({ type: "filament/book_unassigned", job: jobId, slot, spool: sid });
+      const u = r.job.usage.find((x) => x.slot === slot && x.spool === sid);
+      this._toast(`${u ? u.grams.toFixed(1) : ""} g von ${this.spool(sid)?.code} abgebucht`);
+      this._close();
+    };
+    d.querySelector(".pick").onclick = (e) => { const b = e.target.closest("[data-put]"); if (b) book(b.dataset.put); };
+    d.querySelector("[data-a=scan]").onclick = () => this._scan((hit) => { const s = this._findCode(hit.text); s ? book(s.id) : this._toast("Spule nicht gefunden"); });
+    d.querySelector("[data-a=close]").onclick = () => this._close();
+  }
+
+  _edit(id, preset = {}) {
+    const s = id ? this.spool(id) : { material: "PLA", diameter: 1.75, initial_weight: 1000, ...preset };
+    const vendors = [...new Set(this.d.spools.map((x) => x.vendor).filter(Boolean))].sort();
+    const mats = [...new Set([...MATERIALS, ...this.d.spools.map((x) => x.material).filter(Boolean)])];
+    const v = (k) => esc(s[k] ?? "");
+    const d = this._dlg(`<h3>${id ? `${esc(s.code)} bearbeiten` : "Neue Spule"}</h3>
+      <form autocomplete="off">
+        <div class="row"><div><label>Material *</label><input name="material" list="mats" value="${v("material")}" required></div>
+        <div><label>Hersteller</label><input name="vendor" list="vendors" value="${v("vendor")}"></div></div>
+        <label>Name / Farbe</label><input name="name" value="${v("name")}" placeholder="z. B. Galaxy Black">
+        <label>Farbe</label><div class="colorrow"><input type="color" name="colorpick" value="${esc(s.color || "#888888")}"><input name="color" value="${v("color")}" placeholder="#rrggbb"></div>
+        <div class="row3"><div><label>Netto neu (g)</label><input name="initial_weight" type="number" step="1" min="0" value="${v("initial_weight")}"></div>
+        <div><label>Rest (g)</label><input name="remaining" type="number" step="0.1" min="0" value="${v("remaining")}" placeholder="= Netto"></div>
+        <div><label>Leerspule (g)</label><input name="spool_weight" type="number" step="1" min="0" value="${v("spool_weight")}" placeholder="für Waage"></div></div>
+        <div class="row3"><div><label>Durchmesser (mm)</label><input name="diameter" type="number" step="0.01" min="1" value="${v("diameter")}"></div>
+        <div><label>Dichte (g/cm³)</label><input name="density" type="number" step="0.01" min="0.5" value="${v("density")}" placeholder="${densityFor(s.material)}"></div>
+        <div><label>Preis (€)</label><input name="price" type="number" step="0.01" min="0" value="${v("price")}"></div></div>
+        <div class="row"><div><label>Gekauft am</label><input name="purchased" type="date" value="${v("purchased")}"></div>
+        <div><label>Herstellercode</label><div class="codeinput"><input name="barcode" value="${v("barcode")}"><button type="button" class="scanbtn" data-a="scancode" title="Code scannen">${ICON.scan}</button></div></div></div>
+        <label>Notiz</label><textarea name="note" rows="2">${v("note")}</textarea>
+        ${id ? "" : `<div class="row"><div><label>Anzahl gleicher Spulen</label><input name="count" type="number" min="1" max="20" value="1"></div><div><label>Ort</label><select name="location"><option value="regal">Regal</option>${this.d.printers.flatMap((p) => p.slots.map((sl) => `<option value="${esc(sl.location)}" ${preset.location === sl.location ? "selected" : ""}>${esc(p.name)} · ${esc(sl.label)}</option>`)).join("")}</select></div></div>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="printlabel" checked> Danach Etikett drucken</label>`}
+        <div class="err" hidden></div>
+        <div class="actions"><button type="button" data-a="cancel">Abbrechen</button><button class="primary" type="submit">Speichern</button></div>
+      </form><datalist id="mats">${mats.map((m) => `<option value="${esc(m)}">`).join("")}</datalist><datalist id="vendors">${vendors.map((m) => `<option value="${esc(m)}">`).join("")}</datalist>`);
+    const f = d.querySelector("form");
+    f.colorpick.oninput = () => (f.color.value = f.colorpick.value);
+    f.color.oninput = () => { if (/^#[0-9a-f]{6}$/i.test(f.color.value)) f.colorpick.value = f.color.value; };
+    f.material.oninput = () => (f.density.placeholder = densityFor(f.material.value));
+    d.querySelector("[data-a=scancode]").onclick = () => this._scan((hit) => { this._edit(id, { ...this._formData(f), barcode: hit.text }); });
+    d.querySelector("[data-a=cancel]").onclick = () => (id ? this._detail(id) : this._close());
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const data = this._formData(f);
+      const count = Math.max(1, Math.min(20, parseInt(data.count || "1", 10)));
+      const loc = data.location;
+      const doLabel = data.printlabel;
+      delete data.count; delete data.location; delete data.printlabel;
+      try {
+        if (id) {
+          await this.hass.callWS({ type: "filament/save", spool: id, ...data });
+          this._detail(id);
+        } else {
+          const made = [];
+          for (let i = 0; i < count; i++) {
+            const r = await this.hass.callWS({ type: "filament/save", ...data, ...(i === 0 && loc && loc !== "regal" ? { location: loc } : {}) });
+            made.push(r.spool);
+          }
+          if (doLabel) printLabels(made, made.length > 1 ? "single" : "single");
+          this._toast(made.length > 1 ? `${made.length} Spulen angelegt: ${made[0].code} – ${made[made.length - 1].code}` : `${made[0].code} angelegt`);
+          await this._load();
+          this._detail(made[0].id);
+        }
+      } catch (err) {
+        const el = d.querySelector(".err");
+        el.textContent = err.message || String(err);
+        el.hidden = false;
+      }
+    };
+  }
+
+  _formData(f) {
+    const out = {};
+    for (const el of f.elements) {
+      if (!el.name || el.name === "colorpick") continue;
+      if (el.type === "checkbox") out[el.name] = el.checked;
+      else if (el.type === "number") out[el.name] = el.value === "" ? null : parseFloat(el.value);
+      else out[el.name] = el.value.trim() === "" ? null : el.value.trim();
+    }
+    return out;
+  }
+
+  _labelDialog() {
+    const list = this.d.spools.filter((s) => !s.archived).sort((a, b) => b.id.localeCompare(a.id));
+    const d = this._dlg(`<h3>Etiketten drucken</h3>
+      <div class="meta">Code 128, gut lesbar mit Handy-Kamera und Handscanner.</div>
+      <div class="row"><div><label class="lbl2">Format</label><select data-a="fmt"><option value="single">Einzeletikett 50 × 30 mm (Etikettendrucker)</option><option value="a4">A4-Bogen 3 × 8 (70 × 37 mm)</option></select></div>
+      <div style="display:flex;align-items:flex-end"><button class="outline" data-a="all">Alle wählen</button></div></div>
+      <div class="pick">${list.map((s) => `<label class="item" style="cursor:pointer"><input type="checkbox" value="${esc(s.id)}">${swatch(s.color, 24)}<div class="main"><div class="t">${esc(s.code)} · ${esc(spoolTitle(s))}</div></div></label>`).join("") || '<div class="hint">Keine Spulen.</div>'}</div>
+      <div class="actions"><button data-a="close">Abbrechen</button><button class="primary" data-a="print">Drucken</button></div>`);
+    d.querySelector("[data-a=all]").onclick = () => d.querySelectorAll(".pick input").forEach((c) => (c.checked = true));
+    d.querySelector("[data-a=close]").onclick = () => this._close();
+    d.querySelector("[data-a=print]").onclick = () => {
+      const ids = [...d.querySelectorAll(".pick input:checked")].map((c) => c.value);
+      if (!ids.length) return this._toast("Keine Spule gewählt");
+      printLabels(ids.map((i) => this.spool(i)), d.querySelector("[data-a=fmt]").value);
+    };
+  }
+
+  /* ---------- Scannen ---------- */
+  _findCode(text) {
+    const t = String(text || "").replace(/\s+/g, "");
+    let m = /^FIL-?(\d+)$/i.exec(t) || /^(\d{1,4})$/.exec(t);
+    if (m) {
+      const id = String(parseInt(m[1], 10)).padStart(4, "0");
+      const s = this.spool(id);
+      if (s) return s;
+    }
+    return this.d.spools.find((s) => s.barcode && s.barcode === t) || null;
+  }
+  _openByCode(text) {
+    const s = this._findCode(text);
+    if (s) return this._detail(s.id);
+    this._unknownCode(text);
+  }
+  _unknownCode(text, loc) {
+    const own = /^FIL-?\d+$/i.test(String(text).trim());
+    const d = this._dlg(`<h3>Unbekannter Code</h3><div class="meta">${esc(text)}</div>
+      ${own ? '<div class="notice">Diese Spulennummer gibt es nicht (mehr).</div>' : '<div class="hint">Das ist kein Filament-Etikett. Du kannst den Code als Herstellercode einer neuen Spule speichern, dann findet ihn der Scanner künftig auch.</div>'}
+      <div class="actions"><button data-a="close">Schließen</button>${own ? "" : '<button class="primary" data-a="new">Neue Spule mit diesem Code</button>'}</div>`);
+    d.querySelector("[data-a=close]").onclick = () => this._close();
+    d.querySelector("[data-a=new]")?.addEventListener("click", () => this._edit(null, { barcode: text, ...(loc ? { location: loc } : {}) }));
+  }
+  _keyScan(e) {
+    // Handscanner (Tastatur-Modus): schnelle Zeichenfolge mit Enter am Ende
+    const path = e.composedPath();
+    if (path.some((el) => el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) return;
+    const now = performance.now();
+    if (now - this._keyt > 80) this._keybuf = "";
+    this._keyt = now;
+    if (e.key === "Enter") {
+      if (this._keybuf.length >= 4) { e.preventDefault(); this._openByCode(this._keybuf); }
+      this._keybuf = "";
+    } else if (e.key.length === 1) this._keybuf += e.key;
+  }
+}
+
+FilamentPanel.prototype._scan = function (onHit) {
+  const version = this.panel?.config?.version || "0";
+  const scan = this.shadowRoot.querySelector("dialog.scan");
+  const msg = (t) => (scan.querySelector(".scanmsg").textContent = t);
+  let stream = null, timer = null, done = false;
+  const stop = () => {
+    done = true;
+    clearTimeout(timer);
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = null;
+    if (scan.open) scan.close();
+  };
+  const hit = (h) => { if (done) return; stop(); onHit(h); };
+  scan.innerHTML = `<div class="dlg"><h3>Code scannen</h3>
+    <div class="videobox"><video playsinline muted></video><div class="frame"></div></div>
+    <div class="scanmsg">Kamera wird gestartet …</div>
+    <input type="file" accept="image/*" capture="environment" hidden>
+    <div class="actions"><button type="button" data-a="photo">Foto aufnehmen</button><button type="button" data-a="close">Abbrechen</button></div></div>`;
+  scan.onclose = stop;
+  scan.showModal();
+  const file = scan.querySelector("input[type=file]");
+  scan.querySelector("[data-a=close]").onclick = stop;
+  scan.querySelector("[data-a=photo]").onclick = () => file.click();
+  file.onchange = async () => {
+    if (!file.files[0]) return;
+    msg("Foto wird ausgewertet …");
+    try {
+      const h = await decodeImage(file.files[0], version);
+      h ? hit(h) : msg("Kein Code erkannt. Bitte näher ran und scharf fotografieren.");
+    } catch (e) { msg(e.message); }
+    file.value = "";
+  };
+  const video = scan.querySelector("video");
+  if (!canLiveScan()) {
+    scan.querySelector(".videobox").hidden = true;
+    msg("Live-Scan geht nur über HTTPS. Mach einfach ein Foto vom Code.");
+    loadZxing(version).catch(() => {});
+    return;
+  }
+  (async () => {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } }, audio: false });
+      if (done) return stop();
+      video.srcObject = stream;
+      await video.play();
+      msg("Code ins Bild halten");
+      const native = "BarcodeDetector" in window ? new window.BarcodeDetector() : null;
+      if (!native) await loadZxing(version);
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      const tick = async () => {
+        if (done) return;
+        try {
+          if (video.videoWidth) {
+            let h = null;
+            if (native) {
+              const r = await native.detect(video);
+              if (r[0]) h = { text: r[0].rawValue, type: /qr|aztec|data_matrix|pdf417/.test(r[0].format) ? "qr" : "barcode" };
+            } else {
+              canvas.width = video.videoWidth;
+              canvas.height = video.videoHeight;
+              ctx.drawImage(video, 0, 0);
+              h = await decodeImage(ctx.getImageData(0, 0, canvas.width, canvas.height), version);
+            }
+            if (h) return hit(h);
+          }
+        } catch (e) { /* nächster Versuch */ }
+        timer = setTimeout(tick, 250);
+      };
+      tick();
+    } catch (e) {
+      scan.querySelector(".videobox").hidden = true;
+      msg("Kamera nicht verfügbar. Mach stattdessen ein Foto vom Code.");
+    }
+  })();
+};
+
+// Nach einem Update kann die alte Version im selben Browser-Tab schon registriert sein.
+if (!customElements.get("filament-panel")) customElements.define("filament-panel", FilamentPanel);
