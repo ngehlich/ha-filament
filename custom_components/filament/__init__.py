@@ -39,6 +39,11 @@ from .const import (
     REGISTERED,
     SCANNER_DIR,
     SCANNER_URL,
+    BOX_PREFIX,
+    CONF_BOX_SIZE,
+    CONF_BOXES,
+    DEFAULT_BOX_SIZE,
+    DEFAULT_BOXES,
     SHELF,
     SIGNAL_CHANGED,
     STATIC_URL,
@@ -86,9 +91,16 @@ class Runtime:
     def printer(self, key: str) -> Printer | None:
         return next((p for p in self.printers if p.key == key), None)
 
+    @property
+    def boxes(self) -> int:
+        return int(self.options.get(CONF_BOXES, DEFAULT_BOXES) or 0)
+
     def location_ok(self, loc: str) -> bool:
         if loc == SHELF:
             return True
+        if loc.startswith(BOX_PREFIX):
+            num = loc[len(BOX_PREFIX):]
+            return num.isdigit() and 1 <= int(num) <= self.boxes
         key, _, slot = loc.partition(":")
         p = self.printer(key)
         return bool(p and slot in p.slots)
@@ -301,6 +313,8 @@ async def _data(hass, rt: Runtime, msg) -> dict[str, Any]:
             "scale": scale,
             "low": rt.options.get(CONF_LOW, DEFAULT_LOW),
             "auto": rt.options.get(CONF_AUTO, True),
+            "boxes": rt.boxes,
+            "box_size": int(rt.options.get(CONF_BOX_SIZE, DEFAULT_BOX_SIZE) or DEFAULT_BOX_SIZE),
         },
         "next_id": rt.store.next_id,
         "labels_upto": rt.store.labels_upto,

@@ -14,7 +14,7 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
-from .const import CONF_AUTO, CONF_LOW, CONF_SCALE, DEFAULT_LOW, DOMAIN
+from .const import CONF_AUTO, CONF_BOX_SIZE, CONF_BOXES, CONF_LOW, CONF_SCALE, DEFAULT_BOX_SIZE, DEFAULT_BOXES, DEFAULT_LOW, DOMAIN
 
 
 def _schema(opts: dict[str, Any]) -> vol.Schema:
@@ -28,6 +28,12 @@ def _schema(opts: dict[str, Any]) -> vol.Schema:
                 selector.NumberSelectorConfig(min=0, max=1000, step=10, unit_of_measurement="g", mode="box")
             ),
             vol.Required(CONF_AUTO, default=opts.get(CONF_AUTO, True)): selector.BooleanSelector(),
+            vol.Required(CONF_BOXES, default=opts.get(CONF_BOXES, DEFAULT_BOXES)): selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0, max=20, step=1, mode="box")
+            ),
+            vol.Required(CONF_BOX_SIZE, default=opts.get(CONF_BOX_SIZE, DEFAULT_BOX_SIZE)): selector.NumberSelector(
+                selector.NumberSelectorConfig(min=1, max=30, step=1, mode="box")
+            ),
         }
     )
 

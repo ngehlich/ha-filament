@@ -21,6 +21,7 @@ from .const import (
     DOMAIN,
     MAX_HISTORY,
     MAX_JOBS,
+    BOX_PREFIX,
     SHELF,
     SIGNAL_CHANGED,
     STORAGE_VERSION,
@@ -228,6 +229,7 @@ class FilamentStore:
                 self._log(spool, "korrektur", round((old_remaining or 0) - (data["remaining"] or 0), 1))
             if data.get("archived"):
                 spool["location"] = SHELF
+                spool["home"] = None
             await self._commit()
         return spool
 
@@ -241,14 +243,25 @@ class FilamentStore:
                         use["spool_deleted"] = True
             await self._commit()
 
+    @staticmethod
+    def _back(spool: dict[str, Any]) -> str:
+        """Wohin eine Spule zurückgeht, wenn sie aus dem Drucker kommt: ihre Box, sonst Regal."""
+        return spool.get("home") or SHELF
+
     async def async_assign(self, sid: str, location: str) -> dict[str, Any]:
-        """Spule an einen Ort legen (Drucker-Slot oder Regal). Ein Slot fasst eine Spule."""
+        """Spule an einen Ort legen (Drucker-Slot, Box oder Regal). Ein Drucker-Slot fasst eine Spule."""
         async with self.lock:
             spool = self._get(sid)
-            if location != SHELF:
+            is_box = location.startswith(BOX_PREFIX)
+            if location != SHELF and not is_box:
                 for other in self.spools.values():
                     if other["id"] != sid and other.get("location") == location:
-                        other["location"] = SHELF
+                        other["location"] = self._back(other)
+            # Box merken, damit die Spule nach dem Druck wieder dorthin zurückgeht
+            if is_box:
+                spool["home"] = location
+            elif location == SHELF:
+                spool["home"] = None
             spool["location"] = location
             if location != SHELF:
                 spool["archived"] = False
@@ -259,7 +272,7 @@ class FilamentStore:
         async with self.lock:
             for spool in self.spools.values():
                 if spool.get("location") == location:
-                    spool["location"] = SHELF
+                    spool["location"] = self._back(spool)
             await self._commit()
 
     async def async_consume(

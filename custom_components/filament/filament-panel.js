@@ -201,7 +201,7 @@ function labelHtml(s) {
     ${barcodeSvg(s.code)}</div>`;
 }
 function blankLabelHtml(code) {
-  return `<div class="lbl blank"><div class="top"><div class="txt"><b>${esc(code)}</b><span>Filament</span></div></div>${barcodeSvg(code)}</div>`;
+  return `<div class="lbl blank"><div class="top"><div class="txt"><b>${esc(code)}</b><span>${code.startsWith("BOX") ? "Filamentbox" : "Filament"}</span></div></div>${barcodeSvg(code)}</div>`;
 }
 const labelCode = (n) => `FIL-${String(n).padStart(4, "0")}`;
 // Avery Zweckform L7159: A4, 3 × 8 Etiketten 63,5 × 33,9 mm, Rand oben 12,9 mm, Spaltenabstand 2,5 mm.
@@ -289,6 +289,13 @@ h2 small{text-transform:none;letter-spacing:0;font-weight:400}
 .bar i{display:block;height:100%;background:var(--success-color,#43a047)}
 .bar.low i{background:var(--warning-color,#ffa600)}
 .bar.empty i{background:var(--error-color,#db4437)}
+.boxes{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.box{display:flex;flex-direction:column;gap:8px;text-align:left;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px;padding:10px 12px;color:var(--primary-text-color)}
+.box.over{border-color:rgba(255,166,0,.7)}
+.box .bh{display:flex;justify-content:space-between;align-items:baseline}.box .bh span{color:var(--secondary-text-color);font-size:13px}
+.box .dots{display:flex;gap:6px;flex-wrap:wrap}.box .sub{font-size:12px;color:var(--secondary-text-color)}
+.freeplace{display:inline-block;width:26px;height:26px;box-sizing:border-box;border-radius:50%;border:2px dashed var(--divider-color)}
+.away{opacity:.35;display:inline-flex}
 .printers{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
 .card{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px;padding:12px}
 .card h3{margin:0 0 8px;font-size:18px;font-weight:500;display:flex;align-items:center;gap:8px}
@@ -337,19 +344,6 @@ input[type=checkbox]{width:auto}
 .videobox video{width:100%;height:100%;object-fit:cover;display:block}
 .videobox .frame{position:absolute;inset:30% 8%;border:3px solid rgba(255,255,255,.85);border-radius:12px;box-shadow:0 0 0 999px rgba(0,0,0,.25)}
 .scanmsg{color:var(--secondary-text-color);min-height:1.4em}
-.videobox{cursor:crosshair;touch-action:manipulation}
-.videobox .focusring{position:absolute;width:64px;height:64px;margin:-32px 0 0 -32px;border:2px solid #ffd54f;border-radius:50%;pointer-events:none;opacity:0}
-.videobox .focusring.go{animation:fring 1.2s ease-out}
-@keyframes fring{0%{transform:scale(1.6);opacity:1}40%{transform:scale(1);opacity:1}100%{transform:scale(1);opacity:0}}
-.scanctl{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin:-4px 0 8px}
-.scanctl label{display:flex;flex-direction:column;gap:2px;font-size:13px;color:var(--secondary-text-color);flex:1 1 140px;margin:0}
-.scanctl .val{color:var(--primary-text-color)}
-.scanctl .ends{display:flex;justify-content:space-between;font-size:11px}
-.scanctl select{font:inherit;padding:6px;border-radius:8px;border:1px solid var(--divider-color);background:var(--primary-background-color);color:var(--primary-text-color)}
-.scanctl input[type=range]{width:100%;margin:4px 0;padding:0;border:0;background:none}
-.scanctl .focusctl{display:flex;gap:8px;align-items:center;flex:1 1 200px}
-.scanctl button.small{padding:6px 10px;font-size:13px;border:1px solid var(--divider-color)}
-.scanctl button.torch.on{background:#ffd54f;color:#000}
 .hint{font-size:12px;color:var(--secondary-text-color);margin-top:4px}
 .seg{display:flex;gap:6px;margin:4px 0 10px}.seg button{flex:1;border:1px solid var(--divider-color);color:var(--primary-text-color)}.seg button.on{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
 .err{color:var(--error-color,#db4437);margin-top:8px}
@@ -479,11 +473,14 @@ class FilamentPanel extends HTMLElement {
   spool(id) { return this.d.spools.find((s) => s.id === id); }
   locLabel(loc) {
     if (!loc || loc === "regal") return "Regal";
+    if (loc.startsWith("box:")) return `Box ${loc.slice(4)}`;
     const [pk, sk] = loc.split(":");
     const p = this.d.printers.find((x) => x.key === pk);
     const s = p?.slots.find((x) => x.key === sk);
     return p ? `${p.name} · ${s ? s.label : sk}` : loc;
   }
+  boxes() { return Array.from({ length: this.d.options.boxes || 0 }, (_, i) => i + 1); }
+  backLabel(s) { return s.home ? this.locLabel(s.home) : "Regal"; }
   isLow(s) { return !s.archived && (s.remaining || 0) < (this.d.options.low || 0); }
   _openUsage() {
     const out = [];
@@ -505,6 +502,7 @@ class FilamentPanel extends HTMLElement {
     if (this.tab === "lager") {
       const inp = main.querySelector(".search input");
       inp.addEventListener("input", (e) => { this.query = e.target.value; this._renderStockList(); });
+      main.querySelectorAll("[data-box]").forEach((b) => (b.onclick = () => this._boxDialog(parseInt(b.dataset.box, 10))));
       this._renderStockList();
     }
     if (this.tab === "gcode") this._wireGcode();
@@ -533,8 +531,20 @@ class FilamentPanel extends HTMLElement {
   }
 
   _viewStock() {
-    const f = [["alle", "Alle"], ["drucker", "Im Drucker"], ["regal", "Regal"], ["knapp", "Fast leer"], ["archiv", "Archiv"]];
-    return `<div class="search"><input type="search" placeholder="Suchen: FIL-0007, Material, Farbe, Hersteller …" value="${esc(this.query)}" autocomplete="off"></div>
+    const f = [["alle", "Alle"], ["drucker", "Im Drucker"], ["regal", this.boxes().length ? "Ohne Box" : "Regal"], ["knapp", "Fast leer"], ["archiv", "Archiv"]];
+    const size = this.d.options.box_size || 6;
+    const boxes = this.boxes().map((n) => {
+      const loc = `box:${n}`;
+      const inBox = this.d.spools.filter((s) => !s.archived && s.location === loc);
+      const out = this.d.spools.filter((s) => !s.archived && s.home === loc && s.location !== loc && s.location !== "regal");
+      const dots = inBox.map((s) => swatch(s.color, 26)).concat(out.map((s) => `<span class="away" title="im Drucker">${swatch(s.color, 26)}</span>`));
+      while (dots.length < size) dots.push('<span class="freeplace"></span>');
+      const kg = inBox.reduce((a, s) => a + (s.remaining || 0), 0) / 1000;
+      return `<button class="box ${inBox.length > size ? "over" : ""}" data-box="${n}"><span class="bh"><b>Box ${n}</b><span>${inBox.length}/${size}</span></span>
+        <span class="dots">${dots.join("")}</span>
+        <span class="sub">${inBox.length ? `${kg.toLocaleString("de-DE", { maximumFractionDigits: 1 })} kg · ${esc([...new Set(inBox.map((s) => s.material).filter(Boolean))].join(", "))}` : "leer"}${out.length ? ` · ${out.length} im Drucker` : ""}</span></button>`;
+    }).join("");
+    return `${boxes ? `<div class="boxes">${boxes}</div>` : ""}<div class="search"><input type="search" placeholder="Suchen: FIL-0007, Material, Farbe, Hersteller …" value="${esc(this.query)}" autocomplete="off"></div>
       <div class="chips">${f.map(([k, t]) => `<button class="chip ${this.filter === k ? "on" : ""}" data-filter="${k}">${t}</button>`).join("")}</div>
       <div id="stocksum"></div><div class="list" id="stock"></div>`;
   }
@@ -544,7 +554,7 @@ class FilamentPanel extends HTMLElement {
     let list = this.d.spools.filter((s) => {
       if (this.filter === "archiv") { if (!s.archived) return false; }
       else if (s.archived) return false;
-      if (this.filter === "drucker" && s.location === "regal") return false;
+      if (this.filter === "drucker" && (s.location === "regal" || s.location.startsWith("box:"))) return false;
       if (this.filter === "regal" && s.location !== "regal") return false;
       if (this.filter === "knapp" && !this.isLow(s)) return false;
       if (!words.length) return true;
@@ -691,8 +701,8 @@ class FilamentPanel extends HTMLElement {
       <div class="big">${fmtG(s.remaining)} <small>von ${fmtG(s.initial_weight)} · ${pct(s)} %</small></div>
       <div class="bar ${cls}"><i style="width:${pct(s)}%"></i></div>
       <div class="grid2">
-        <button data-a="put">${s.location === "regal" ? "In Drucker einlegen" : "Anderer Slot"}</button>
-        <button data-a="shelf" ${s.location === "regal" ? "disabled" : ""}>Ins Regal</button>
+        <button data-a="put">${s.location === "regal" || s.location.startsWith("box:") ? "In Drucker einlegen" : "Anderer Slot"}</button>
+        <button data-a="shelf">${this.boxes().length ? (s.home && s.location !== s.home ? `Zurück in ${esc(this.locLabel(s.home))}` : "Einlagern") : "Ins Regal"}</button>
         <button data-a="weigh">Wiegen</button>
         <button data-a="use">Verbrauch buchen</button>
         <button data-a="label">Etikett drucken</button>
@@ -714,7 +724,11 @@ class FilamentPanel extends HTMLElement {
     const on = (a, f) => (d.querySelector(`[data-a=${a}]`).onclick = f);
     on("close", () => this._close());
     on("put", () => this._putDialog(s.id));
-    on("shelf", async () => { await this._ws({ type: "filament/assign", spool: s.id, location: "regal" }); this._toast("Ins Regal gelegt"); });
+    on("shelf", async () => {
+      if (!this.boxes().length) { await this._ws({ type: "filament/assign", spool: s.id, location: "regal" }); return this._toast("Ins Regal gelegt"); }
+      if (s.home && s.location !== s.home) { await this._ws({ type: "filament/assign", spool: s.id, location: s.home }); return this._toast(`${s.code} → ${this.locLabel(s.home)}`); }
+      this._storeDialog(s.id);
+    });
     on("weigh", () => this._weighDialog(s.id));
     on("use", () => this._useDialog(s.id));
     on("label", () => this._labelDialog([s.id]));
@@ -731,7 +745,7 @@ class FilamentPanel extends HTMLElement {
     const s = this.spool(id);
     const rows = this.d.printers.map((p) => `<div class="lbl2">${esc(p.name)}</div><div class="slots">${p.slots.map((sl) => {
       const cur = this.d.spools.find((x) => x.location === sl.location);
-      return `<button class="slot ${cur ? "" : "emptyslot"}" data-loc="${esc(sl.location)}"><span class="lab">${esc(sl.label)}</span>${cur ? `<span class="row1">${swatch(cur.color, 18)}<span class="nm">${esc(cur.code)}</span></span><span class="hint">wird ins Regal gelegt</span>` : "<span>frei</span>"}</button>`;
+      return `<button class="slot ${cur ? "" : "emptyslot"}" data-loc="${esc(sl.location)}"><span class="lab">${esc(sl.label)}</span>${cur ? `<span class="row1">${swatch(cur.color, 18)}<span class="nm">${esc(cur.code)}</span></span><span class="hint">geht zurück: ${esc(this.backLabel(cur))}</span>` : "<span>frei</span>"}</button>`;
     }).join("")}</div>`).join("");
     const d = this._dlg(`<h3>${swatch(s.color, 32)}${esc(s.code)} einlegen</h3>${rows || '<div class="empty">Keine Drucker erkannt.</div>'}
       <div class="actions"><button data-a="back">Zurück</button></div>`);
@@ -743,13 +757,62 @@ class FilamentPanel extends HTMLElement {
     d.querySelector("[data-a=back]").onclick = () => this._detail(id);
   }
 
+  _storeDialog(id) {
+    const s = this.spool(id);
+    const size = this.d.options.box_size || 6;
+    const d = this._dlg(`<h3>${swatch(s.color, 32)}${esc(s.code)} einlagern</h3>
+      <div class="slots">${this.boxes().map((n) => {
+        const c = this.d.spools.filter((x) => !x.archived && x.location === `box:${n}`).length;
+        return `<button class="slot ${c ? "" : "emptyslot"}" data-loc="box:${n}"><span class="lab">Box ${n}</span><span>${c}/${size}${c >= size ? " · voll" : ""}</span></button>`;
+      }).join("")}<button class="slot emptyslot" data-loc="regal"><span class="lab">Ohne Box</span><span>Regal</span></button></div>
+      <div class="actions"><button data-a="back">Zurück</button></div>`);
+    d.querySelectorAll("[data-loc]").forEach((b) => (b.onclick = async () => {
+      await this._ws({ type: "filament/assign", spool: id, location: b.dataset.loc });
+      this._toast(`${s.code} → ${this.locLabel(b.dataset.loc)}`);
+      this._detail(id);
+    }));
+    d.querySelector("[data-a=back]").onclick = () => this._detail(id);
+  }
+
+  _boxDialog(n) {
+    const loc = `box:${n}`;
+    const size = this.d.options.box_size || 6;
+    const inBox = this.d.spools.filter((s) => !s.archived && s.location === loc);
+    const away = this.d.spools.filter((s) => !s.archived && s.home === loc && s.location !== loc && s.location !== "regal");
+    const loose = this.d.spools.filter((s) => !s.archived && s.location === "regal");
+    const d = this._dlg(`<h3>Box ${n} <small class="meta">${inBox.length}/${size}</small></h3>
+      <div class="pick">${inBox.map((s) => this._spoolRow(s, "open")).join("") || '<div class="hint">Box ist leer.</div>'}</div>
+      ${away.length ? `<div class="lbl2">Gehören hierher, gerade im Drucker</div><div class="pick">${away.map((s) => this._spoolRow(s, "open")).join("")}</div>` : ""}
+      <div class="actions left"><button class="primary" data-a="scan">${ICON.scan}&nbsp;Spule einlagern</button><button class="outline" data-a="new">Neue Spule</button><button class="outline" data-a="label">Box-Etikett</button></div>
+      ${loose.length ? `<div class="lbl2">Spulen ohne Box</div><div class="pick" id="loose">${loose.map((s) => this._spoolRow(s, "put")).join("")}</div>` : ""}
+      <div class="actions"><button data-a="close">Schließen</button></div>`, () => this._boxDialog(n));
+    const put = async (sid) => {
+      await this._ws({ type: "filament/assign", spool: sid, location: loc });
+      this._toast(`${this.spool(sid)?.code || sid} → Box ${n}`);
+      this._boxDialog(n);
+    };
+    d.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => this._detail(b.dataset.open)));
+    d.querySelectorAll("[data-put]").forEach((b) => (b.onclick = () => put(b.dataset.put)));
+    d.querySelector("[data-a=scan]").onclick = () => this._scan(async (hit) => {
+      const s = this._findCode(hit.text);
+      if (!s) return this._unknownCode(hit.text, loc);
+      await put(s.id);
+    });
+    d.querySelector("[data-a=new]").onclick = () => this._edit(null, { location: loc });
+    d.querySelector("[data-a=label]").onclick = () => {
+      const fmt = localStorage.getItem("filament-labelfmt") || "l7159";
+      printLabels([`BOX-${n}`], fmt, 0);
+    };
+    d.querySelector("[data-a=close]").onclick = () => this._close();
+  }
+
   _slotDialog(loc) {
     const cur = this.d.spools.find((x) => x.location === loc);
-    const shelf = this.d.spools.filter((s) => !s.archived && s.location === "regal");
+    const shelf = this.d.spools.filter((s) => !s.archived && (s.location === "regal" || s.location.startsWith("box:")));
     const d = this._dlg(`<h3>${esc(this.locLabel(loc))}</h3>
       ${cur ? `<div class="lbl2">Eingelegt</div><div class="pick">${this._spoolRow(cur, "open")}</div>` : `<div class="meta">Slot ist leer.</div>`}
       <div class="actions left"><button class="primary" data-a="scan">${ICON.scan}&nbsp;Spule scannen</button>${cur ? '<button class="outline" data-a="out">Herausnehmen</button>' : ""}<button class="outline" data-a="new">Neue Spule</button></div>
-      <div class="lbl2">Oder aus dem Regal wählen</div>
+      <div class="lbl2">Oder aus dem Lager wählen</div>
       <input type="search" placeholder="Suchen …" data-a="q">
       <div class="pick" id="pick"></div>
       <div class="actions"><button data-a="close">Schließen</button></div>`, () => this._slotDialog(loc));
@@ -757,7 +820,7 @@ class FilamentPanel extends HTMLElement {
     const draw = (q = "") => {
       const w = q.toLowerCase().split(/\s+/).filter(Boolean);
       const list = shelf.filter((s) => w.every((x) => [s.code, s.material, s.vendor, s.name].filter(Boolean).join(" ").toLowerCase().includes(x)));
-      pick.innerHTML = list.length ? list.map((s) => this._spoolRow(s, "put")).join("") : `<div class="hint">Keine Spule im Regal.</div>`;
+      pick.innerHTML = list.length ? list.map((s) => this._spoolRow(s, "put")).join("") : `<div class="hint">Keine Spule im Lager.</div>`;
     };
     draw();
     d.querySelector("[data-a=q]").oninput = (e) => draw(e.target.value);
@@ -883,7 +946,7 @@ class FilamentPanel extends HTMLElement {
         <div class="row"><div><label>Gekauft am</label><input name="purchased" type="date" value="${v("purchased")}"></div>
         <div><label>Herstellercode</label><div class="codeinput"><input name="barcode" value="${v("barcode")}"><button type="button" class="scanbtn" data-a="scancode" title="Code scannen">${ICON.scan}</button></div></div></div>
         <label>Notiz</label><textarea name="note" rows="2">${v("note")}</textarea>
-        ${id ? "" : `<div class="row"><div data-r="count"><label>Anzahl gleicher Spulen</label><input name="count" type="number" min="1" max="20" value="1"></div><div><label>Ort</label><select name="location"><option value="regal">Regal</option>${this.d.printers.flatMap((p) => p.slots.map((sl) => `<option value="${esc(sl.location)}" ${preset.location === sl.location ? "selected" : ""}>${esc(p.name)} · ${esc(sl.label)}</option>`)).join("")}</select></div></div>
+        ${id ? "" : `<div class="row"><div data-r="count"><label>Anzahl gleicher Spulen</label><input name="count" type="number" min="1" max="20" value="1"></div><div><label>Ort</label><select name="location"><option value="regal">${this.boxes().length ? "Ohne Box" : "Regal"}</option>${this.boxes().map((n) => `<option value="box:${n}" ${preset.location === `box:${n}` ? "selected" : ""}>Box ${n}</option>`).join("")}${this.d.printers.flatMap((p) => p.slots.map((sl) => `<option value="${esc(sl.location)}" ${preset.location === sl.location ? "selected" : ""}>${esc(p.name)} · ${esc(sl.label)}</option>`)).join("")}</select></div></div>
         <label style="display:flex;gap:8px;align-items:center" data-r="printlabel"><input type="checkbox" name="printlabel" checked> Danach Etikett drucken</label>`}
         <div class="err" hidden></div>
         <div class="actions"><button type="button" data-a="cancel">Abbrechen</button><button class="primary" type="submit">Speichern</button></div>
@@ -927,7 +990,7 @@ class FilamentPanel extends HTMLElement {
         } else {
           const made = [];
           for (let i = 0; i < count; i++) {
-            const r = await this.hass.callWS({ type: "filament/save", ...data, ...(i === 0 && loc && loc !== "regal" ? { location: loc } : {}) });
+            const r = await this.hass.callWS({ type: "filament/save", ...data, ...(loc && loc !== "regal" && (i === 0 || loc.startsWith("box:")) ? { location: loc } : {}) });
             made.push(r.spool);
           }
           
@@ -1094,6 +1157,8 @@ class FilamentPanel extends HTMLElement {
     return this.d.spools.find((s) => s.barcode && s.barcode === t) || null;
   }
   _openByCode(text) {
+    const bx = /^BOX-?(\d{1,2})$/i.exec(String(text || "").replace(/\s+/g, ""));
+    if (bx && this.boxes().includes(parseInt(bx[1], 10))) return this._boxDialog(parseInt(bx[1], 10));
     const s = this._findCode(text);
     if (s) return this._detail(s.id);
     this._unknownCode(text);
@@ -1131,37 +1196,26 @@ class FilamentPanel extends HTMLElement {
 FilamentPanel.prototype._scan = function (onHit) {
   const version = this.panel?.config?.version || "0";
   const scan = this.shadowRoot.querySelector("dialog.scan");
-  const $ = (s) => scan.querySelector(s);
-  const msg = (t) => ($(".scanmsg").textContent = t);
-  const PREF = "filament.scanner";
-  const pref = (() => { try { return JSON.parse(localStorage.getItem(PREF)) || {}; } catch (e) { return {}; } })();
-  const savePref = () => { try { localStorage.setItem(PREF, JSON.stringify(pref)); } catch (e) { /* egal */ } };
-  let stream = null, track = null, timer = null, refocus = null, done = false, busy = false, manual = false;
+  const msg = (t) => (scan.querySelector(".scanmsg").textContent = t);
+  let stream = null, timer = null, done = false;
   const stop = () => {
     done = true;
     clearTimeout(timer);
-    clearTimeout(refocus);
     stream?.getTracks().forEach((t) => t.stop());
-    stream = track = null;
+    stream = null;
     if (scan.open) scan.close();
   };
   const hit = (h) => { if (done) return; stop(); onHit(h); };
   scan.innerHTML = `<div class="dlg"><h3>Code scannen</h3>
-    <div class="videobox"><video playsinline muted></video><div class="frame"></div><div class="focusring" hidden></div></div>
-    <div class="scanctl" hidden>
-      <label class="camsel" hidden>Kamera<select></select></label>
-      <label class="zoomctl" hidden><span>Zoom <span class="val"></span></span><input type="range"></label>
-      <div class="focusctl" hidden><label><span>Schärfe <span class="val">Auto</span></span><input type="range"><span class="ends"><span>nah</span><span>fern</span></span></label><button type="button" class="outline small" data-a="af">Auto</button></div>
-      <button type="button" class="outline small torch" data-a="torch" hidden>Licht</button>
-    </div>
+    <div class="videobox"><video playsinline muted></video><div class="frame"></div></div>
     <div class="scanmsg">Kamera wird gestartet …</div>
     <input type="file" accept="image/*" capture="environment" hidden>
     <div class="actions"><button type="button" data-a="photo">Foto aufnehmen</button><button type="button" data-a="close">Abbrechen</button></div></div>`;
   scan.onclose = stop;
   scan.showModal();
-  const file = $("input[type=file]");
-  $("[data-a=close]").onclick = stop;
-  $("[data-a=photo]").onclick = () => file.click();
+  const file = scan.querySelector("input[type=file]");
+  scan.querySelector("[data-a=close]").onclick = stop;
+  scan.querySelector("[data-a=photo]").onclick = () => file.click();
   file.onchange = async () => {
     if (!file.files[0]) return;
     msg("Foto wird ausgewertet …");
@@ -1171,162 +1225,28 @@ FilamentPanel.prototype._scan = function (onHit) {
     } catch (e) { msg(e.message); }
     file.value = "";
   };
-  const video = $("video");
+  const video = scan.querySelector("video");
   if (!canLiveScan()) {
-    $(".videobox").hidden = true;
+    scan.querySelector(".videobox").hidden = true;
     msg("Live-Scan geht nur über HTTPS. Mach einfach ein Foto vom Code.");
     loadZxing(version).catch(() => {});
     return;
   }
-
-  const caps = () => { try { return track?.getCapabilities?.() || {}; } catch (e) { return {}; } };
-  const apply = async (c) => { try { await track?.applyConstraints({ advanced: [c] }); return true; } catch (e) { return false; } };
-  const hasAF = (c) => (c.focusMode || []).includes("continuous");
-  const autoFocus = () => { manual = false; const c = caps(); if (hasAF(c)) apply({ focusMode: "continuous" }); };
-  const open = async (deviceId) => {
-    stream?.getTracks().forEach((t) => t.stop());
-    const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: deviceId ? { deviceId: { exact: deviceId }, ...size } : { facingMode: { ideal: "environment" }, ...size },
-      audio: false,
-    });
-    if (done) { stop(); return null; }
-    track = stream.getVideoTracks()[0];
-    return track;
-  };
-  // Rückkameras: alle mit "back"/"rück"/"environment" im Namen, sonst alle
-  const backCams = async () => {
-    const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
-    const back = all.filter((d) => /back|rear|rück|environment|hinten/i.test(d.label));
-    return back.length ? back : all;
-  };
-  // Name für die Auswahl: Android liefert "camera2 0, facing back", iOS "Rückkamera (Ultraweitwinkel)" o. ä.
-  const camName = (d, i) => {
-    const l = d.label || `Kamera ${i + 1}`;
-    const m = /camera2? (\d+), facing back/i.exec(l);
-    return m ? `Rückkamera ${m[1]}${m[1] === "0" ? " (Hauptkamera)" : ""}` : l;
-  };
-
-  const setupControls = (cams) => {
-    const c = caps();
-    const s = track.getSettings ? track.getSettings() : {};
-    let any = false;
-    // Kamera wählen
-    const sel = $(".camsel select");
-    if (cams.length > 1) {
-      sel.innerHTML = cams.map((d, i) => `<option value="${d.deviceId}">${camName(d, i).replace(/[<&"]/g, "")}</option>`).join("");
-      sel.value = s.deviceId || cams[0].deviceId;
-      sel.onchange = () => { pref.camera = sel.value; delete pref.zoom; savePref(); start(sel.value, true).catch(() => msg("Diese Kamera lässt sich nicht öffnen. Bitte eine andere wählen.")); };
-      $(".camsel").hidden = false; any = true;
-    } else $(".camsel").hidden = true;
-    // Zoom
-    const zc = $(".zoomctl"), zr = zc.querySelector("input");
-    if (c.zoom && c.zoom.max > c.zoom.min) {
-      zr.min = c.zoom.min; zr.max = Math.min(c.zoom.max, 8); zr.step = c.zoom.step || 0.1;
-      const z = pref.zoom ?? Math.min(2, c.zoom.max);
-      zr.value = z;
-      const show = () => (zc.querySelector(".val").textContent = `${(+zr.value).toFixed(1)}×`);
-      show();
-      if (Math.abs(z - (s.zoom ?? 1)) > 0.01) apply({ zoom: z });
-      zr.oninput = () => { show(); apply({ zoom: +zr.value }); };
-      zr.onchange = () => { pref.zoom = +zr.value; savePref(); };
-      zc.hidden = false; any = true;
-    } else zc.hidden = true;
-    // Schärfe von Hand
-    const fc = $(".focusctl"), fr = fc.querySelector("input"), fv = fc.querySelector(".val");
-    if (c.focusDistance && c.focusDistance.max > c.focusDistance.min && (c.focusMode || []).includes("manual")) {
-      fr.min = c.focusDistance.min; fr.max = c.focusDistance.max; fr.step = c.focusDistance.step || (c.focusDistance.max - c.focusDistance.min) / 100;
-      fr.value = s.focusDistance ?? c.focusDistance.min;
-      fv.textContent = "Auto";
-      fr.oninput = () => {
-        manual = true; clearTimeout(refocus);
-        fv.textContent = "von Hand";
-        apply({ focusMode: "manual", focusDistance: +fr.value });
-      };
-      fc.querySelector("[data-a=af]").hidden = !hasAF(c);
-      fc.querySelector("[data-a=af]").onclick = () => { fv.textContent = "Auto"; autoFocus(); };
-      fc.hidden = false; any = true;
-    } else fc.hidden = true;
-    // Licht
-    const tb = $("[data-a=torch]");
-    if (c.torch) {
-      let on = false;
-      tb.onclick = async () => { on = !on; await apply({ torch: on }); tb.classList.toggle("on", on); };
-      tb.hidden = false; any = true;
-    } else tb.hidden = true;
-    $(".scanctl").hidden = !any;
-  };
-
-  // Tippen ins Bild: an dieser Stelle scharf stellen
-  $(".videobox").onclick = async (e) => {
-    const c = caps();
-    if (!track || !(c.focusMode || []).length) return;
-    const box = e.currentTarget.getBoundingClientRect();
-    const vw = video.videoWidth, vh = video.videoHeight;
-    if (!vw || !vh) return;
-    const k = Math.max(box.width / vw, box.height / vh); // object-fit: cover
-    const x = Math.min(1, Math.max(0, (e.clientX - box.left - (box.width - vw * k) / 2) / (vw * k)));
-    const y = Math.min(1, Math.max(0, (e.clientY - box.top - (box.height - vh * k) / 2) / (vh * k)));
-    const ring = $(".focusring");
-    ring.style.left = `${e.clientX - box.left}px`;
-    ring.style.top = `${e.clientY - box.top}px`;
-    ring.hidden = false;
-    ring.classList.remove("go"); void ring.offsetWidth; ring.classList.add("go");
-    manual = false;
-    $(".focusctl .val").textContent = "Auto";
-    const modes = c.focusMode;
-    const mode = modes.includes("single-shot") ? "single-shot" : modes.includes("continuous") ? "continuous" : null;
-    if (!mode) return;
-    // erst Punkt + Einzelfokus (löst neuen Fokuslauf aus), danach wieder Dauer-Autofokus
-    if (!(await apply({ pointsOfInterest: [{ x, y }], focusMode: mode }))) await apply({ focusMode: mode });
-    clearTimeout(refocus);
-    if (mode === "single-shot" && hasAF(c)) refocus = setTimeout(() => !manual && !done && apply({ focusMode: "continuous", pointsOfInterest: [{ x, y }] }), 2500);
-  };
-
-  const start = async (deviceId, chosen) => {
-    msg("Kamera wird gestartet …");
-    await open(deviceId);
-    if (!track) return;
-    let cams = await backCams();
-    // Ohne gespeicherte Wahl: hat die Standardkamera keinen Autofokus (oft Weitwinkel), eine Rückkamera mit Autofokus suchen
-    if (!chosen && !hasAF(caps()) && cams.length > 1) {
-      const first = track.getSettings?.().deviceId;
-      let found = false;
-      for (const d of cams) {
-        if (d.deviceId === first) continue;
-        try { await open(d.deviceId); } catch (e) { continue; }
-        if (!track) return;
-        if (hasAF(caps())) { found = true; break; }
-      }
-      if (!found && first) await open(first);
-      if (!track) return;
-    }
-    if (done) return;
-    autoFocus();
-    video.srcObject = stream;
-    await video.play();
-    cams = await backCams(); // erst nach der Freigabe stehen die Namen fest
-    setupControls(cams);
-    msg(caps().focusMode?.length ? "Code ins Bild halten. Unscharf? Ins Bild tippen oder etwas weiter weg und zoomen." : "Code ins Bild halten. Unscharf? Etwas weiter weg halten oder andere Kamera wählen.");
-  };
-
   (async () => {
     try {
-      let ok = false;
-      if (pref.camera) {
-        try { await start(pref.camera, true); ok = true; } catch (e) { delete pref.camera; savePref(); }
-      }
-      if (!ok) await start(null, false);
-      if (done) return;
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } }, audio: false });
+      if (done) return stop();
+      video.srcObject = stream;
+      await video.play();
+      msg("Code ins Bild halten");
       const native = "BarcodeDetector" in window ? new window.BarcodeDetector() : null;
       if (!native) await loadZxing(version);
       const canvas = document.createElement("canvas");
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
       const tick = async () => {
         if (done) return;
-        if (!busy && video.videoWidth) {
-          busy = true;
-          try {
+        try {
+          if (video.videoWidth) {
             let h = null;
             if (native) {
               const r = await native.detect(video);
@@ -1338,14 +1258,13 @@ FilamentPanel.prototype._scan = function (onHit) {
               h = await decodeImage(ctx.getImageData(0, 0, canvas.width, canvas.height), version);
             }
             if (h) return hit(h);
-          } catch (e) { /* nächster Versuch */ } finally { busy = false; }
-        }
-        timer = setTimeout(tick, 150);
+          }
+        } catch (e) { /* nächster Versuch */ }
+        timer = setTimeout(tick, 250);
       };
       tick();
     } catch (e) {
-      $(".videobox").hidden = true;
-      $(".scanctl").hidden = true;
+      scan.querySelector(".videobox").hidden = true;
       msg("Kamera nicht verfügbar. Mach stattdessen ein Foto vom Code.");
     }
   })();

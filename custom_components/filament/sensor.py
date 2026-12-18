@@ -112,7 +112,12 @@ class StockSensor(_Base):
         by_mat: dict[str, float] = {}
         for s in self.rt.store.active_spools():
             by_mat[s.get("material") or "?"] = round(by_mat.get(s.get("material") or "?", 0) + (s.get("remaining") or 0), 1)
-        return {"spools": len(self.rt.store.active_spools()), "by_material": by_mat}
+        boxes = {f"Box {i}": 0 for i in range(1, self.rt.boxes + 1)}
+        for s in self.rt.store.active_spools():
+            loc = s.get("location") or ""
+            if loc.startswith("box:") and f"Box {loc[4:]}" in boxes:
+                boxes[f"Box {loc[4:]}"] += 1
+        return {"spools": len(self.rt.store.active_spools()), "by_material": by_mat, "boxes": boxes}
 
 
 class LowSensor(_Base):

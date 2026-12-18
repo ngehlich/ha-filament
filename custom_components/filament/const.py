@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 DOMAIN = "filament"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 STORAGE_VERSION = 1
 
 SIGNAL_CHANGED = f"{DOMAIN}_changed"
@@ -30,6 +30,11 @@ CONF_SCALE = "scale_entity"
 CONF_LOW = "low_threshold"
 CONF_AUTO = "auto_track"
 DEFAULT_LOW = 150
+CONF_BOXES = "boxes"
+CONF_BOX_SIZE = "box_size"
+DEFAULT_BOXES = 4
+DEFAULT_BOX_SIZE = 6
+BOX_PREFIX = "box:"   # Lagerort Box: "box:1" …
 DEFAULT_DIAMETER = 1.75
 DEFAULT_WEIGHT = 1000
 

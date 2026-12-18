@@ -7,11 +7,15 @@
         "data": {
           "scale_entity": "Waage (Gesamtgewicht in g)",
           "low_threshold": "Warnen unter (g Rest)",
-          "auto_track": "Verbrauch automatisch aus den Druckern buchen"
+          "auto_track": "Verbrauch automatisch aus den Druckern buchen",
+          "boxes": "Anzahl Filamentboxen",
+          "box_size": "Plätze je Box"
         },
         "data_description": {
           "scale_entity": "Sensor der Filament-Waage. Beim Wiegen wird das Leergewicht der Spule abgezogen.",
-          "auto_track": "Aus: Verbrauch nur per G-Code oder von Hand buchen."
+          "auto_track": "Aus: Verbrauch nur per G-Code oder von Hand buchen.",
+          "boxes": "Lagerorte „Box 1“ … im Lager-Tab, 0 = keine Boxen.",
+          "box_size": "Wie viele Spulen in eine Box passen."
         }
       }
     },
@@ -26,11 +30,15 @@
         "data": {
           "scale_entity": "Waage (Gesamtgewicht in g)",
           "low_threshold": "Warnen unter (g Rest)",
-          "auto_track": "Verbrauch automatisch aus den Druckern buchen"
+          "auto_track": "Verbrauch automatisch aus den Druckern buchen",
+          "boxes": "Anzahl Filamentboxen",
+          "box_size": "Plätze je Box"
         },
         "data_description": {
           "scale_entity": "Sensor der Filament-Waage. Beim Wiegen wird das Leergewicht der Spule abgezogen.",
-          "auto_track": "Aus: Verbrauch nur per G-Code oder von Hand buchen."
+          "auto_track": "Aus: Verbrauch nur per G-Code oder von Hand buchen.",
+          "boxes": "Lagerorte „Box 1“ … im Lager-Tab, 0 = keine Boxen.",
+          "box_size": "Wie viele Spulen in eine Box passen."
         }
       }
     }

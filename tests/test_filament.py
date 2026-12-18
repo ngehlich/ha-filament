@@ -211,3 +211,29 @@ async def test_preprinted_labels(hass: HomeAssistant):
     assert res["spool"]["id"] == "0026"
     # nächster Bogen schließt an
     assert (await store.async_reserve_labels(3)) == [27, 28, 29]
+
+
+async def test_boxes_and_return_home(hass: HomeAssistant):
+    _printer(hass)
+    await _setup(hass, boxes=4, box_size=6)
+    store = hass.data[DOMAIN].store
+    a = (await _call(hass, "add_spool", material="PLA", location="box:2"))["spool"]
+    b = (await _call(hass, "add_spool", material="PETG"))["spool"]
+    assert a["location"] == "box:2" and a["home"] == "box:2"
+    with pytest.raises(ServiceValidationError):
+        await _call(hass, "assign", spool=b["id"], location="box:5")
+    # mehrere Spulen in einer Box
+    await _call(hass, "assign", spool=b["id"], location="box:2")
+    assert store.spools[a["id"]]["location"] == "box:2"
+    # in den Drucker und wieder raus: zurück in die Box
+    await _call(hass, "assign", spool=a["id"], location="k2:extern")
+    assert store.spools[a["id"]]["home"] == "box:2"
+    await _call(hass, "assign", spool=b["id"], location="k2:extern")
+    assert store.spools[a["id"]]["location"] == "box:2"
+    await store.async_unassign_location("k2:extern")
+    assert store.spools[b["id"]]["location"] == "box:2"
+    # ins Regal: Box vergessen
+    await _call(hass, "assign", spool=b["id"], location="regal")
+    assert store.spools[b["id"]]["home"] is None
+    attrs = hass.states.get("sensor.filament_bestand").attributes
+    assert attrs["boxes"]["Box 2"] == 1

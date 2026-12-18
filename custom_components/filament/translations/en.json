@@ -7,11 +7,15 @@
         "data": {
           "scale_entity": "Scale (gross weight in g)",
           "low_threshold": "Warn below (g remaining)",
-          "auto_track": "Book usage automatically from printers"
+          "auto_track": "Book usage automatically from printers",
+          "boxes": "Number of filament boxes",
+          "box_size": "Spools per box"
         },
         "data_description": {
           "scale_entity": "Filament scale sensor. The empty spool weight is subtracted.",
-          "auto_track": "Off: book usage only via G-code or manually."
+          "auto_track": "Off: book usage only via G-code or manually.",
+          "boxes": "Storage places Box 1 … in the storage tab, 0 = none.",
+          "box_size": "How many spools fit in one box."
         }
       }
     },
@@ -26,11 +30,15 @@
         "data": {
           "scale_entity": "Scale (gross weight in g)",
           "low_threshold": "Warn below (g remaining)",
-          "auto_track": "Book usage automatically from printers"
+          "auto_track": "Book usage automatically from printers",
+          "boxes": "Number of filament boxes",
+          "box_size": "Spools per box"
         },
         "data_description": {
           "scale_entity": "Filament scale sensor. The empty spool weight is subtracted.",
-          "auto_track": "Off: book usage only via G-code or manually."
+          "auto_track": "Off: book usage only via G-code or manually.",
+          "boxes": "Storage places Box 1 … in the storage tab, 0 = none.",
+          "box_size": "How many spools fit in one box."
         }
       }
     }

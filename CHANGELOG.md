@@ -2,6 +2,13 @@
 
 ## 0.4.0
 
+- Filamentboxen als Lagerorte (Standard 4 Boxen mit je 6 Plätzen, in den Optionen änderbar). Der Lager-Tab zeigt jede Box mit ihren Spulen als Farbpunkte, freie Plätze gestrichelt.
+- Box antippen: Inhalt, Spule einlagern (scannen oder aus „Ohne Box“ wählen), neue Spule direkt in die Box, Box-Etikett „BOX-1“ drucken. Scan eines Box-Etiketts öffnet die Box.
+- Spulen merken sich ihre Box: Kommen sie aus dem Drucker (herausgenommen oder durch eine andere ersetzt), stehen sie wieder in ihrer Box.
+- Sensor Bestand mit Attribut boxes (Spulen je Box).
+
+## 0.4.0
+
 - Kamera-Scanner: Dauer-Autofokus, Tippen ins Bild stellt an dieser Stelle scharf, Schärfe-Regler für manuellen Fokus, Zoom-Regler (Start 2×, damit man weiter weg halten kann), Licht und Auswahl der Rückkamera. Kamera und Zoom werden je Gerät gemerkt.
 - Hat die Standardkamera keinen Autofokus (oft der Weitwinkel), sucht der Scanner selbst eine Rückkamera mit Autofokus.
 - Höhere Auflösung (1920 × 1080) und schnellere Scan-Schleife.
