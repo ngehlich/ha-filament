@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0
+## 0.5.0
 
 - Filamentboxen als Lagerorte (Standard 4 Boxen mit je 6 Plätzen, in den Optionen änderbar). Der Lager-Tab zeigt jede Box mit ihren Spulen als Farbpunkte, freie Plätze gestrichelt.
 - Box antippen: Inhalt, Spule einlagern (scannen oder aus „Ohne Box“ wählen), neue Spule direkt in die Box, Box-Etikett „BOX-1“ drucken. Scan eines Box-Etiketts öffnet die Box.

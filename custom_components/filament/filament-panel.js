@@ -344,6 +344,19 @@ input[type=checkbox]{width:auto}
 .videobox video{width:100%;height:100%;object-fit:cover;display:block}
 .videobox .frame{position:absolute;inset:30% 8%;border:3px solid rgba(255,255,255,.85);border-radius:12px;box-shadow:0 0 0 999px rgba(0,0,0,.25)}
 .scanmsg{color:var(--secondary-text-color);min-height:1.4em}
+.videobox{cursor:crosshair;touch-action:manipulation}
+.videobox .focusring{position:absolute;width:64px;height:64px;margin:-32px 0 0 -32px;border:2px solid #ffd54f;border-radius:50%;pointer-events:none;opacity:0}
+.videobox .focusring.go{animation:fring 1.2s ease-out}
+@keyframes fring{0%{transform:scale(1.6);opacity:1}40%{transform:scale(1);opacity:1}100%{transform:scale(1);opacity:0}}
+.scanctl{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin:-4px 0 8px}
+.scanctl label{display:flex;flex-direction:column;gap:2px;font-size:13px;color:var(--secondary-text-color);flex:1 1 140px;margin:0}
+.scanctl .val{color:var(--primary-text-color)}
+.scanctl .ends{display:flex;justify-content:space-between;font-size:11px}
+.scanctl select{font:inherit;padding:6px;border-radius:8px;border:1px solid var(--divider-color);background:var(--primary-background-color);color:var(--primary-text-color)}
+.scanctl input[type=range]{width:100%;margin:4px 0;padding:0;border:0;background:none}
+.scanctl .focusctl{display:flex;gap:8px;align-items:center;flex:1 1 200px}
+.scanctl button.small{padding:6px 10px;font-size:13px;border:1px solid var(--divider-color)}
+.scanctl button.torch.on{background:#ffd54f;color:#000}
 .hint{font-size:12px;color:var(--secondary-text-color);margin-top:4px}
 .seg{display:flex;gap:6px;margin:4px 0 10px}.seg button{flex:1;border:1px solid var(--divider-color);color:var(--primary-text-color)}.seg button.on{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
 .err{color:var(--error-color,#db4437);margin-top:8px}
@@ -1196,26 +1209,37 @@ class FilamentPanel extends HTMLElement {
 FilamentPanel.prototype._scan = function (onHit) {
   const version = this.panel?.config?.version || "0";
   const scan = this.shadowRoot.querySelector("dialog.scan");
-  const msg = (t) => (scan.querySelector(".scanmsg").textContent = t);
-  let stream = null, timer = null, done = false;
+  const $ = (s) => scan.querySelector(s);
+  const msg = (t) => ($(".scanmsg").textContent = t);
+  const PREF = "filament.scanner";
+  const pref = (() => { try { return JSON.parse(localStorage.getItem(PREF)) || {}; } catch (e) { return {}; } })();
+  const savePref = () => { try { localStorage.setItem(PREF, JSON.stringify(pref)); } catch (e) { /* egal */ } };
+  let stream = null, track = null, timer = null, refocus = null, done = false, busy = false, manual = false;
   const stop = () => {
     done = true;
     clearTimeout(timer);
+    clearTimeout(refocus);
     stream?.getTracks().forEach((t) => t.stop());
-    stream = null;
+    stream = track = null;
     if (scan.open) scan.close();
   };
   const hit = (h) => { if (done) return; stop(); onHit(h); };
   scan.innerHTML = `<div class="dlg"><h3>Code scannen</h3>
-    <div class="videobox"><video playsinline muted></video><div class="frame"></div></div>
+    <div class="videobox"><video playsinline muted></video><div class="frame"></div><div class="focusring" hidden></div></div>
+    <div class="scanctl" hidden>
+      <label class="camsel" hidden>Kamera<select></select></label>
+      <label class="zoomctl" hidden><span>Zoom <span class="val"></span></span><input type="range"></label>
+      <div class="focusctl" hidden><label><span>Schärfe <span class="val">Auto</span></span><input type="range"><span class="ends"><span>nah</span><span>fern</span></span></label><button type="button" class="outline small" data-a="af">Auto</button></div>
+      <button type="button" class="outline small torch" data-a="torch" hidden>Licht</button>
+    </div>
     <div class="scanmsg">Kamera wird gestartet …</div>
     <input type="file" accept="image/*" capture="environment" hidden>
     <div class="actions"><button type="button" data-a="photo">Foto aufnehmen</button><button type="button" data-a="close">Abbrechen</button></div></div>`;
   scan.onclose = stop;
   scan.showModal();
-  const file = scan.querySelector("input[type=file]");
-  scan.querySelector("[data-a=close]").onclick = stop;
-  scan.querySelector("[data-a=photo]").onclick = () => file.click();
+  const file = $("input[type=file]");
+  $("[data-a=close]").onclick = stop;
+  $("[data-a=photo]").onclick = () => file.click();
   file.onchange = async () => {
     if (!file.files[0]) return;
     msg("Foto wird ausgewertet …");
@@ -1225,28 +1249,162 @@ FilamentPanel.prototype._scan = function (onHit) {
     } catch (e) { msg(e.message); }
     file.value = "";
   };
-  const video = scan.querySelector("video");
+  const video = $("video");
   if (!canLiveScan()) {
-    scan.querySelector(".videobox").hidden = true;
+    $(".videobox").hidden = true;
     msg("Live-Scan geht nur über HTTPS. Mach einfach ein Foto vom Code.");
     loadZxing(version).catch(() => {});
     return;
   }
+
+  const caps = () => { try { return track?.getCapabilities?.() || {}; } catch (e) { return {}; } };
+  const apply = async (c) => { try { await track?.applyConstraints({ advanced: [c] }); return true; } catch (e) { return false; } };
+  const hasAF = (c) => (c.focusMode || []).includes("continuous");
+  const autoFocus = () => { manual = false; const c = caps(); if (hasAF(c)) apply({ focusMode: "continuous" }); };
+  const open = async (deviceId) => {
+    stream?.getTracks().forEach((t) => t.stop());
+    const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: deviceId ? { deviceId: { exact: deviceId }, ...size } : { facingMode: { ideal: "environment" }, ...size },
+      audio: false,
+    });
+    if (done) { stop(); return null; }
+    track = stream.getVideoTracks()[0];
+    return track;
+  };
+  // Rückkameras: alle mit "back"/"rück"/"environment" im Namen, sonst alle
+  const backCams = async () => {
+    const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+    const back = all.filter((d) => /back|rear|rück|environment|hinten/i.test(d.label));
+    return back.length ? back : all;
+  };
+  // Name für die Auswahl: Android liefert "camera2 0, facing back", iOS "Rückkamera (Ultraweitwinkel)" o. ä.
+  const camName = (d, i) => {
+    const l = d.label || `Kamera ${i + 1}`;
+    const m = /camera2? (\d+), facing back/i.exec(l);
+    return m ? `Rückkamera ${m[1]}${m[1] === "0" ? " (Hauptkamera)" : ""}` : l;
+  };
+
+  const setupControls = (cams) => {
+    const c = caps();
+    const s = track.getSettings ? track.getSettings() : {};
+    let any = false;
+    // Kamera wählen
+    const sel = $(".camsel select");
+    if (cams.length > 1) {
+      sel.innerHTML = cams.map((d, i) => `<option value="${d.deviceId}">${camName(d, i).replace(/[<&"]/g, "")}</option>`).join("");
+      sel.value = s.deviceId || cams[0].deviceId;
+      sel.onchange = () => { pref.camera = sel.value; delete pref.zoom; savePref(); start(sel.value, true).catch(() => msg("Diese Kamera lässt sich nicht öffnen. Bitte eine andere wählen.")); };
+      $(".camsel").hidden = false; any = true;
+    } else $(".camsel").hidden = true;
+    // Zoom
+    const zc = $(".zoomctl"), zr = zc.querySelector("input");
+    if (c.zoom && c.zoom.max > c.zoom.min) {
+      zr.min = c.zoom.min; zr.max = Math.min(c.zoom.max, 8); zr.step = c.zoom.step || 0.1;
+      const z = pref.zoom ?? Math.min(2, c.zoom.max);
+      zr.value = z;
+      const show = () => (zc.querySelector(".val").textContent = `${(+zr.value).toFixed(1)}×`);
+      show();
+      if (Math.abs(z - (s.zoom ?? 1)) > 0.01) apply({ zoom: z });
+      zr.oninput = () => { show(); apply({ zoom: +zr.value }); };
+      zr.onchange = () => { pref.zoom = +zr.value; savePref(); };
+      zc.hidden = false; any = true;
+    } else zc.hidden = true;
+    // Schärfe von Hand
+    const fc = $(".focusctl"), fr = fc.querySelector("input"), fv = fc.querySelector(".val");
+    if (c.focusDistance && c.focusDistance.max > c.focusDistance.min && (c.focusMode || []).includes("manual")) {
+      fr.min = c.focusDistance.min; fr.max = c.focusDistance.max; fr.step = c.focusDistance.step || (c.focusDistance.max - c.focusDistance.min) / 100;
+      fr.value = s.focusDistance ?? c.focusDistance.min;
+      fv.textContent = "Auto";
+      fr.oninput = () => {
+        manual = true; clearTimeout(refocus);
+        fv.textContent = "von Hand";
+        apply({ focusMode: "manual", focusDistance: +fr.value });
+      };
+      fc.querySelector("[data-a=af]").hidden = !hasAF(c);
+      fc.querySelector("[data-a=af]").onclick = () => { fv.textContent = "Auto"; autoFocus(); };
+      fc.hidden = false; any = true;
+    } else fc.hidden = true;
+    // Licht
+    const tb = $("[data-a=torch]");
+    if (c.torch) {
+      let on = false;
+      tb.onclick = async () => { on = !on; await apply({ torch: on }); tb.classList.toggle("on", on); };
+      tb.hidden = false; any = true;
+    } else tb.hidden = true;
+    $(".scanctl").hidden = !any;
+  };
+
+  // Tippen ins Bild: an dieser Stelle scharf stellen
+  $(".videobox").onclick = async (e) => {
+    const c = caps();
+    if (!track || !(c.focusMode || []).length) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return;
+    const k = Math.max(box.width / vw, box.height / vh); // object-fit: cover
+    const x = Math.min(1, Math.max(0, (e.clientX - box.left - (box.width - vw * k) / 2) / (vw * k)));
+    const y = Math.min(1, Math.max(0, (e.clientY - box.top - (box.height - vh * k) / 2) / (vh * k)));
+    const ring = $(".focusring");
+    ring.style.left = `${e.clientX - box.left}px`;
+    ring.style.top = `${e.clientY - box.top}px`;
+    ring.hidden = false;
+    ring.classList.remove("go"); void ring.offsetWidth; ring.classList.add("go");
+    manual = false;
+    $(".focusctl .val").textContent = "Auto";
+    const modes = c.focusMode;
+    const mode = modes.includes("single-shot") ? "single-shot" : modes.includes("continuous") ? "continuous" : null;
+    if (!mode) return;
+    // erst Punkt + Einzelfokus (löst neuen Fokuslauf aus), danach wieder Dauer-Autofokus
+    if (!(await apply({ pointsOfInterest: [{ x, y }], focusMode: mode }))) await apply({ focusMode: mode });
+    clearTimeout(refocus);
+    if (mode === "single-shot" && hasAF(c)) refocus = setTimeout(() => !manual && !done && apply({ focusMode: "continuous", pointsOfInterest: [{ x, y }] }), 2500);
+  };
+
+  const start = async (deviceId, chosen) => {
+    msg("Kamera wird gestartet …");
+    await open(deviceId);
+    if (!track) return;
+    let cams = await backCams();
+    // Ohne gespeicherte Wahl: hat die Standardkamera keinen Autofokus (oft Weitwinkel), eine Rückkamera mit Autofokus suchen
+    if (!chosen && !hasAF(caps()) && cams.length > 1) {
+      const first = track.getSettings?.().deviceId;
+      let found = false;
+      for (const d of cams) {
+        if (d.deviceId === first) continue;
+        try { await open(d.deviceId); } catch (e) { continue; }
+        if (!track) return;
+        if (hasAF(caps())) { found = true; break; }
+      }
+      if (!found && first) await open(first);
+      if (!track) return;
+    }
+    if (done) return;
+    autoFocus();
+    video.srcObject = stream;
+    await video.play();
+    cams = await backCams(); // erst nach der Freigabe stehen die Namen fest
+    setupControls(cams);
+    msg(caps().focusMode?.length ? "Code ins Bild halten. Unscharf? Ins Bild tippen oder etwas weiter weg und zoomen." : "Code ins Bild halten. Unscharf? Etwas weiter weg halten oder andere Kamera wählen.");
+  };
+
   (async () => {
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } }, audio: false });
-      if (done) return stop();
-      video.srcObject = stream;
-      await video.play();
-      msg("Code ins Bild halten");
+      let ok = false;
+      if (pref.camera) {
+        try { await start(pref.camera, true); ok = true; } catch (e) { delete pref.camera; savePref(); }
+      }
+      if (!ok) await start(null, false);
+      if (done) return;
       const native = "BarcodeDetector" in window ? new window.BarcodeDetector() : null;
       if (!native) await loadZxing(version);
       const canvas = document.createElement("canvas");
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
       const tick = async () => {
         if (done) return;
-        try {
-          if (video.videoWidth) {
+        if (!busy && video.videoWidth) {
+          busy = true;
+          try {
             let h = null;
             if (native) {
               const r = await native.detect(video);
@@ -1258,13 +1416,14 @@ FilamentPanel.prototype._scan = function (onHit) {
               h = await decodeImage(ctx.getImageData(0, 0, canvas.width, canvas.height), version);
             }
             if (h) return hit(h);
-          }
-        } catch (e) { /* nächster Versuch */ }
-        timer = setTimeout(tick, 250);
+          } catch (e) { /* nächster Versuch */ } finally { busy = false; }
+        }
+        timer = setTimeout(tick, 150);
       };
       tick();
     } catch (e) {
-      scan.querySelector(".videobox").hidden = true;
+      $(".videobox").hidden = true;
+      $(".scanctl").hidden = true;
       msg("Kamera nicht verfügbar. Mach stattdessen ein Foto vom Code.");
     }
   })();
