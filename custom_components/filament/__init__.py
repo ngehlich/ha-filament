@@ -473,6 +473,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     store.on_low = _low
+
+    @callback
+    def _changed(data: dict[str, Any]) -> None:
+        hass.bus.async_fire(f"{DOMAIN}_spool_changed", data)
+
+    store.on_spool_changed = _changed
     rt = Runtime(store, discover(hass), options)
     hass.data[DOMAIN] = rt
 

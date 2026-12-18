@@ -237,3 +237,38 @@ async def test_boxes_and_return_home(hass: HomeAssistant):
     assert store.spools[b["id"]]["home"] is None
     attrs = hass.states.get("sensor.filament_bestand").attributes
     assert attrs["boxes"]["Box 2"] == 1
+
+
+async def _settle(hass: HomeAssistant) -> None:
+    from datetime import timedelta
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+    from homeassistant.util import dt as dt_util
+
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+    await hass.async_block_till_done()
+
+
+async def test_spool_changed_event(hass: HomeAssistant):
+    _printer(hass)
+    await _setup(hass, boxes=4, box_size=6)
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}_spool_changed", lambda e: events.append(e.data))
+    a = (await _call(hass, "add_spool", material="PLA", vendor="Sunlu", name="Gelb", color="#ffcc00", location="box:1"))["spool"]
+    await _settle(hass)
+    assert events[-1]["action"] == "added" and events[-1]["box"] == 1
+    assert events[-1]["title"] == f"{a['code']} Sunlu PLA Gelb"
+    n = len(events)
+    # In den Drucker und zurück: Box bleibt, kein Ereignis
+    await _call(hass, "assign", spool=a["id"], location="k2:extern")
+    await _settle(hass)
+    assert len(events) == n
+    await _call(hass, "assign", spool=a["id"], location="box:3")
+    await _settle(hass)
+    assert events[-1]["action"] == "moved" and events[-1]["box"] == 3 and events[-1]["previous_box"] == 1
+    await hass.data[DOMAIN].store.async_update(a["id"], {"archived": True})
+    await _settle(hass)
+    assert events[-1]["action"] == "archived" and events[-1]["box"] is None
+    await hass.data[DOMAIN].store.async_remove(a["id"])
+    await _settle(hass)
+    assert events[-1]["action"] == "removed" and events[-1]["removed"]

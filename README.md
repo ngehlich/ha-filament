@@ -27,7 +27,7 @@ Gedacht für Creality K1/K2 (Integration [ha_creality_ws](https://github.com/3dg
 | `sensor.filament_bestand` | Filament im Lager gesamt (g), Attribut je Material |
 | `sensor.filament_spulen_fast_leer` | Anzahl Spulen unter der Warnschwelle |
 
-Ereignisse: `filament_low` (Spule unterschreitet die Warnschwelle), `filament_job_finished` (Druck beendet, mit Verbrauch je Spule).
+Ereignisse: `filament_low` (Spule unterschreitet die Warnschwelle), `filament_job_finished` (Druck beendet, mit Verbrauch je Spule), `filament_spool_changed` (Spule angelegt, umgelagert, archiviert, gelöscht oder umbenannt; Felder `action` added/moved/archived/removed/updated, `spool`, `number`, `code`, `title`, `box`, `previous_box`, `archived`, `removed`, `location`).
 
 Aktionen: `filament.add_spool`, `update_spool`, `remove_spool`, `assign`, `consume`, `weigh`, `list`.
 

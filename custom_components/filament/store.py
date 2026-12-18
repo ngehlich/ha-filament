@@ -55,6 +55,31 @@ def spool_code(sid: str) -> str:
     return f"{CODE_PREFIX}{sid}"
 
 
+def spool_title(spool: dict[str, Any]) -> str:
+    """Lesbarer Name, z. B. „FIL-0012 Sunlu PLA Gelb“."""
+    parts: list[str] = [spool.get("code") or spool_code(spool["id"])]
+    main = spool.get("product") or spool.get("name") or ""
+    mat = spool.get("material") or ""
+    if mat and mat.lower() not in main.lower():
+        main = f"{mat} {main}".strip()
+    for part in (spool.get("vendor"), main, spool.get("color")):
+        part = (part or "").strip()
+        if part.startswith("#"):  # Farbe als Hex-Wert: nicht lesbar
+            continue
+        if part and part.lower() not in " ".join(parts).lower():
+            parts.append(part)
+    return " ".join(parts)
+
+
+def box_number(location: str | None) -> int | None:
+    if location and location.startswith(BOX_PREFIX):
+        try:
+            return int(location[len(BOX_PREFIX):])
+        except ValueError:
+            return None
+    return None
+
+
 def location_key(printer: str, slot: str) -> str:
     return f"{printer}:{slot}"
 
@@ -85,6 +110,10 @@ class FilamentStore:
         self.on_low: Callable[[dict[str, Any]], None] | None = None
         self.low_threshold: float = 0
         self.auto_track = True
+        # Wird bei neuer/umgelagerter/archivierter/gelöschter Spule aufgerufen (Ereignisdaten).
+        self.on_spool_changed: Callable[[dict[str, Any]], None] | None = None
+        self._snap: dict[str, tuple] = {}
+        self._announce_unsub: Callable[[], None] | None = None
 
     # --- Laden/Speichern ---------------------------------------------------
 
@@ -96,6 +125,7 @@ class FilamentStore:
             self.tracker = data.get("tracker", {})
             self.next_id = data.get("next_id", 1)
             self.labels_upto = data.get("labels_upto", 0)
+        self._snap = {sid: self._key(sp) for sid, sp in self.spools.items()}
 
     def _data(self) -> dict[str, Any]:
         return {
@@ -109,6 +139,62 @@ class FilamentStore:
     async def _commit(self) -> None:
         await self._store.async_save(self._data())
         async_dispatcher_send(self.hass, SIGNAL_CHANGED)
+        # Kurz sammeln: „anlegen + in Box legen“ ergibt ein einziges Ereignis.
+        if self._announce_unsub is None:
+
+            @callback
+            def _later(_now: Any) -> None:
+                self._announce_unsub = None
+                self._announce()
+
+            self._announce_unsub = async_call_later(self.hass, 1, _later)
+
+    @staticmethod
+    def _key(spool: dict[str, Any]) -> tuple:
+        """Was für Lagerverwaltungen (z. B. Grocy) zählt: Box, Archiv, Name."""
+        return (spool.get("home"), bool(spool.get("archived")), spool_title(spool))
+
+    def _announce(self) -> None:
+        """Ereignis für jede Spule, deren Box, Archivstatus oder Name sich geändert hat."""
+        old, new = self._snap, {sid: self._key(sp) for sid, sp in self.spools.items()}
+        self._snap = new
+        if not self.on_spool_changed:
+            return
+        for sid in sorted(set(old) | set(new)):
+            before, after = old.get(sid), new.get(sid)
+            if before == after:
+                continue
+            spool = self.spools.get(sid) or {"id": sid, "code": spool_code(sid)}
+            if after is None:
+                action = "removed"
+            elif before is None:
+                action = "added"
+            elif after[1] and not before[1]:
+                action = "archived"
+            elif after[0] != before[0]:
+                action = "moved"
+            else:
+                action = "updated"
+            self.on_spool_changed(
+                {
+                    "action": action,
+                    "spool": sid,
+                    "number": int(sid),
+                    "code": spool.get("code") or spool_code(sid),
+                    "title": spool_title(spool),
+                    "material": spool.get("material"),
+                    "vendor": spool.get("vendor"),
+                    "product": spool.get("product"),
+                    "color": spool.get("color"),
+                    "remaining": spool.get("remaining"),
+                    "location": spool.get("location"),
+                    "home": after[0] if after else None,
+                    "box": box_number(after[0]) if after else None,
+                    "previous_box": box_number(before[0]) if before else None,
+                    "archived": bool(after and after[1]),
+                    "removed": after is None,
+                }
+            )
 
     @callback
     def schedule_save(self) -> None:
@@ -124,6 +210,10 @@ class FilamentStore:
             self._notify_unsub = async_call_later(self.hass, 5, _notify)
 
     async def async_flush(self) -> None:
+        if self._announce_unsub:
+            self._announce_unsub()
+            self._announce_unsub = None
+            self._announce()
         if self._notify_unsub:
             self._notify_unsub()
             self._notify_unsub = None

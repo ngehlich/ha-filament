@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+
+- Neues Ereignis `filament_spool_changed`, wenn eine Spule angelegt, in eine andere Box gelegt, archiviert, gelöscht oder umbenannt wird (mit Code, lesbarem Namen, Box, vorheriger Box). Damit lassen sich andere Lagerverwaltungen wie Grocy per Automation abgleichen. Drucker rein/raus löst kein Ereignis aus, die Spule gehört weiter zu ihrer Box.
+
 ## 0.5.2
 
 - Spulenformular: Speichern wird sofort beim Öffnen verdrahtet, ein Fehler beim Aufbau des Formulars kann die Seite nicht mehr neu laden (vorher ging die Eingabe dann ohne Meldung verloren). Fehler beim Aufbau werden als Hinweis angezeigt.
