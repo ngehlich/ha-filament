@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Spule speichern: Formular prüft selbst statt per Browser-Validierung (die blieb in der HA-App ohne Meldung hängen). Fehler werden gut sichtbar am Speichern-Knopf und als Hinweis angezeigt.
+
 ## 0.5.0
 
 - Filamentboxen als Lagerorte (Standard 4 Boxen mit je 6 Plätzen, in den Optionen änderbar). Der Lager-Tab zeigt jede Box mit ihren Spulen als Farbpunkte, freie Plätze gestrichelt.

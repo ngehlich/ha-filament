@@ -941,7 +941,7 @@ class FilamentPanel extends HTMLElement {
     const mats = [...new Set([...MATERIALS, ...this.d.spools.map((x) => x.material).filter(Boolean)])];
     const v = (k) => esc(s[k] ?? "");
     const d = this._dlg(`<h3>${id ? `${esc(s.code)} bearbeiten` : "Neue Spule"}</h3>
-      <form autocomplete="off">
+      <form autocomplete="off" novalidate>
         ${id ? "" : `<label>Etikett</label><div class="codeinput"><input name="label" value="${esc(preset.label || "")}" placeholder="${free.length ? `vorgedrucktes Etikett scannen, z. B. ${labelCode(free[0])}` : "leer = neue Nummer"}"><button type="button" class="scanbtn" data-a="scanlabel" title="Etikett scannen">${ICON.scan}</button></div>
         <div class="hint" data-r="labelhint"></div>`}
         <div class="row"><div><label>Material *</label><input name="material" list="mats" value="${v("material")}" required></div>
@@ -989,8 +989,19 @@ class FilamentPanel extends HTMLElement {
     }
     d.querySelector("[data-a=scancode]").onclick = () => this._scan((hit) => { this._edit(id, { ...this._formData(f), barcode: hit.text }); });
     d.querySelector("[data-a=cancel]").onclick = () => (id ? this._detail(id) : this._close());
+    const showErr = (msg) => {
+      const el = d.querySelector(".err");
+      el.textContent = msg;
+      el.hidden = false;
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      this._toast(msg);
+    };
     f.onsubmit = async (e) => {
       e.preventDefault();
+      // Eigene Prüfung statt Browser-Validierung: die zeigt in der HA-App (Shadow-DOM-Dialog) oft keine Meldung.
+      const bad = [...f.elements].find((el) => el.name && el.validity && el.validity.badInput);
+      if (bad) return showErr(`Ungültiger Wert im Feld „${bad.closest("div")?.querySelector("label")?.textContent || bad.name}“`);
+      if (!f.material.value.trim()) return showErr("Bitte ein Material angeben");
       const data = this._formData(f);
       const count = Math.max(1, Math.min(20, parseInt(data.count || "1", 10)));
       const loc = data.location;
@@ -1013,9 +1024,7 @@ class FilamentPanel extends HTMLElement {
           else this._detail(made[0].id);
         }
       } catch (err) {
-        const el = d.querySelector(".err");
-        el.textContent = err.message || String(err);
-        el.hidden = false;
+        showErr(`Speichern fehlgeschlagen: ${err.message || err.code || String(err)}`);
       }
     };
   }
