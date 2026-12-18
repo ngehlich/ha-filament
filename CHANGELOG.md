@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2
+
+- Spulenformular: Speichern wird sofort beim Öffnen verdrahtet, ein Fehler beim Aufbau des Formulars kann die Seite nicht mehr neu laden (vorher ging die Eingabe dann ohne Meldung verloren). Fehler beim Aufbau werden als Hinweis angezeigt.
+- Ausgeblendete Felder (z. B. „Danach Etikett drucken“ bei gescanntem Etikett) bleiben wirklich ausgeblendet.
+
 ## 0.5.1
 
 - Spule speichern: Formular prüft selbst statt per Browser-Validierung (die blieb in der HA-App ohne Meldung hängen). Fehler werden gut sichtbar am Speichern-Knopf und als Hinweis angezeigt.

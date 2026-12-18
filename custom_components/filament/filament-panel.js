@@ -254,6 +254,7 @@ function printLabels(spools, format, skip = 0) {
 }
 
 const STYLE = `
+[hidden]{display:none!important}
 :host{display:block;min-height:100vh;background:var(--primary-background-color);color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,Roboto,system-ui,sans-serif)}
 header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:4px;height:56px;padding:0 8px 0 12px;background:var(--app-header-background-color,var(--primary-color));color:var(--app-header-text-color,#fff)}
 header h1{flex:1;margin:0 0 0 4px;font-size:20px;font-weight:400}
@@ -965,30 +966,8 @@ class FilamentPanel extends HTMLElement {
         <div class="actions"><button type="button" data-a="cancel">Abbrechen</button><button class="primary" type="submit">Speichern</button></div>
       </form><datalist id="mats">${mats.map((m) => `<option value="${esc(m)}">`).join("")}</datalist><datalist id="vendors">${vendors.map((m) => `<option value="${esc(m)}">`).join("")}</datalist><datalist id="products"></datalist><datalist id="colors"></datalist>`);
     const f = d.querySelector("form");
-    f.colorpick.oninput = () => (f.color.value = f.colorpick.value);
-    f.color.oninput = () => { if (/^#[0-9a-f]{6}$/i.test(f.color.value)) f.colorpick.value = f.color.value; };
-    f.material.oninput = () => (f.density.placeholder = densityFor(f.material.value));
-    this._catalogForm(d, f, s, vendors, mats);
-    if (!id) {
-      const syncLabel = () => {
-        const v = f.label.value.replace(/\s+/g, "");
-        const has = v !== "";
-        d.querySelector("[data-r=count]").hidden = has;
-        d.querySelector("[data-r=printlabel]").hidden = has;
-        if (has) { f.count.value = 1; f.printlabel.checked = false; }
-        const n = /^(?:FIL-?)?(\d{1,5})$/i.exec(v);
-        const hint = d.querySelector("[data-r=labelhint]");
-        if (!has) hint.textContent = free.length ? `Ohne Etikett bekommt die Spule eine neue Nummer. Frei vorgedruckt: ${free.length}` : "Tipp: Etiketten lassen sich oben über das Etiketten-Symbol auf Vorrat drucken.";
-        else if (!n) hint.textContent = "Kein Filament-Etikett (FIL-0001 …)";
-        else if (this.spool(String(parseInt(n[1], 10)).padStart(4, "0"))) hint.textContent = `${labelCode(n[1])} gehört schon einer Spule`;
-        else hint.textContent = `Spule bekommt ${labelCode(n[1])}`;
-      };
-      f.label.oninput = syncLabel;
-      syncLabel();
-      d.querySelector("[data-a=scanlabel]").onclick = () => this._scan((hit) => this._edit(null, { ...this._formData(f), label: hit.text }));
-    }
-    d.querySelector("[data-a=scancode]").onclick = () => this._scan((hit) => { this._edit(id, { ...this._formData(f), barcode: hit.text }); });
-    d.querySelector("[data-a=cancel]").onclick = () => (id ? this._detail(id) : this._close());
+    // Nie nativ absenden (würde die Seite neu laden), auch wenn unten etwas schiefgeht.
+    f.addEventListener("submit", (e) => e.preventDefault());
     const showErr = (msg) => {
       const el = d.querySelector(".err");
       el.textContent = msg;
@@ -1027,6 +1006,35 @@ class FilamentPanel extends HTMLElement {
         showErr(`Speichern fehlgeschlagen: ${err.message || err.code || String(err)}`);
       }
     };
+    try {
+      f.colorpick.oninput = () => (f.color.value = f.colorpick.value);
+      f.color.oninput = () => { if (/^#[0-9a-f]{6}$/i.test(f.color.value)) f.colorpick.value = f.color.value; };
+      f.material.oninput = () => (f.density.placeholder = densityFor(f.material.value));
+      this._catalogForm(d, f, s, vendors, mats);
+      if (!id) {
+        const syncLabel = () => {
+          const v = f.label.value.replace(/\s+/g, "");
+          const has = v !== "";
+          d.querySelector("[data-r=count]").hidden = has;
+          d.querySelector("[data-r=printlabel]").hidden = has;
+          if (has) { f.count.value = 1; f.printlabel.checked = false; }
+          const n = /^(?:FIL-?)?(\d{1,5})$/i.exec(v);
+          const hint = d.querySelector("[data-r=labelhint]");
+          if (!has) hint.textContent = free.length ? `Ohne Etikett bekommt die Spule eine neue Nummer. Frei vorgedruckt: ${free.length}` : "Tipp: Etiketten lassen sich oben über das Etiketten-Symbol auf Vorrat drucken.";
+          else if (!n) hint.textContent = "Kein Filament-Etikett (FIL-0001 …)";
+          else if (this.spool(String(parseInt(n[1], 10)).padStart(4, "0"))) hint.textContent = `${labelCode(n[1])} gehört schon einer Spule`;
+          else hint.textContent = `Spule bekommt ${labelCode(n[1])}`;
+        };
+        f.label.oninput = syncLabel;
+        syncLabel();
+        d.querySelector("[data-a=scanlabel]").onclick = () => this._scan((hit) => this._edit(null, { ...this._formData(f), label: hit.text }));
+      }
+      d.querySelector("[data-a=scancode]").onclick = () => this._scan((hit) => { this._edit(id, { ...this._formData(f), barcode: hit.text }); });
+      d.querySelector("[data-a=cancel]").onclick = () => (id ? this._detail(id) : this._close());
+    } catch (err) {
+      console.error(err);
+      this._toast(`Formularfehler: ${err.message || err}`);
+    }
   }
 
   async _catalogForm(d, f, s, ownVendors, ownMats) {
