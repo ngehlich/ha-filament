@@ -373,6 +373,14 @@ async def _book_gcode(hass, rt: Runtime, msg) -> dict[str, Any]:
     return {"job": await rt.store.async_book_gcode(msg.get("file"), msg["parts"], msg.get("printer"))}
 
 
+@websocket_api.websocket_command({vol.Required("type"): "filament/log", vol.Required("message"): cv.string})
+@callback
+def ws_log(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg) -> None:
+    """Diagnose aus dem Panel ins HA-Protokoll (z. B. wenn die App beim Speichern neu lädt)."""
+    _LOGGER.warning("Panel: %s", msg["message"][:500])
+    connection.send_result(msg["id"])
+
+
 _SPOOL = {vol.Required("spool"): cv.string}
 WS_COMMANDS = [
     _ws_handler({vol.Required("type"): "filament/data"}, _data),
@@ -490,7 +498,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 StaticPathConfig(CATALOG_URL, str(CATALOG_FILE), True),
             ]
         )
-        for cmd in (*WS_COMMANDS, ws_subscribe):
+        for cmd in (*WS_COMMANDS, ws_subscribe, ws_log):
             websocket_api.async_register_command(hass, cmd)
         hass.data[REGISTERED] = True
 

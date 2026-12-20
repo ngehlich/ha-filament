@@ -411,6 +411,15 @@ class FilamentPanel extends HTMLElement {
     this.shadowRoot.addEventListener("submit", (e) => e.preventDefault(), true);
     this.shadowRoot.getElementById("add").onclick = () => this._edit(null);
     this.shadowRoot.querySelector("main").addEventListener("click", (e) => this._onMainClick(e));
+    this._log(`Start ${location.pathname}${location.search} · ${navigator.userAgent}`);
+    if (!window.__filamentDiag) {
+      window.__filamentDiag = true;
+      const panel = () => document.querySelector("home-assistant")?.shadowRoot ? this : this;
+      window.addEventListener("error", (e) => panel()._log(`JS-Fehler: ${e.message} @${e.lineno}`));
+      window.addEventListener("unhandledrejection", (e) => panel()._log(`Promise-Fehler: ${e.reason?.message || e.reason}`));
+      window.addEventListener("pagehide", () => panel()._log("Seite wird verlassen/neu geladen"));
+      window.addEventListener("beforeunload", () => panel()._log("beforeunload"));
+    }
     this._onKey = (e) => this._keyScan(e);
     window.addEventListener("keydown", this._onKey, true);
     try {
@@ -425,6 +434,7 @@ class FilamentPanel extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._log("Panel entfernt");
     if (this._unsub) this._unsub();
     this._unsub = null;
     window.removeEventListener("keydown", this._onKey, true);
@@ -476,6 +486,9 @@ class FilamentPanel extends HTMLElement {
     setTimeout(() => el.remove(), 2600);
   }
 
+  _log(text) {
+    try { this.hass?.connection?.sendMessage({ type: "filament/log", message: `${PANEL_VERSION} ${text}` }); } catch (e) { /* egal */ }
+  }
   async _ws(msg) {
     try {
       return await this.hass.callWS(msg);
@@ -694,6 +707,7 @@ class FilamentPanel extends HTMLElement {
     d.innerHTML = `<div class="dlg">${html}</div>`;
     d.querySelectorAll("form").forEach((f) => f.setAttribute("action", "javascript:void(0)"));
     d.onclose = () => { this._refresh = null; };
+    d.oncancel = () => this._log("Dialog per Zurück/Esc abgebrochen");
     if (!d.open) d.showModal();
     this._refresh = refresh || null;
     return d;
@@ -980,12 +994,12 @@ class FilamentPanel extends HTMLElement {
     };
     let busy = false;
     const save = d.querySelector("[data-a=save]");
-    save.onclick = () => f.onsubmit(new Event("submit", { cancelable: true }));
+    save.onclick = () => { this._log("Speichern angetippt"); f.onsubmit(new Event("submit", { cancelable: true })); };
     f.onsubmit = async (e) => {
       e.preventDefault();
       if (busy) return;
       busy = true; save.disabled = true;
-      try { await doSave(); } finally { busy = false; save.disabled = false; }
+      try { await doSave(); } catch (err) { this._log(`Speichern-Fehler: ${err?.message || err}`); showErr(`Fehler: ${err?.message || err}`); } finally { busy = false; save.disabled = false; }
     };
     const doSave = async () => {
       // Eigene Prüfung statt Browser-Validierung: die zeigt in der HA-App (Shadow-DOM-Dialog) oft keine Meldung.
@@ -1004,6 +1018,7 @@ class FilamentPanel extends HTMLElement {
         } else {
           const made = [];
           for (let i = 0; i < count; i++) {
+            this._log(`sende save ${JSON.stringify(data).slice(0, 300)} loc=${loc}`);
             const r = await this.hass.callWS({ type: "filament/save", ...data, ...(loc && loc !== "regal" && (i === 0 || loc.startsWith("box:")) ? { location: loc } : {}) });
             made.push(r.spool);
           }

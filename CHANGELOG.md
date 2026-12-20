@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- Diagnose: Das Panel schreibt Start, Speichern, gesendete Daten, Fehler und Neuladen ins HA-Protokoll (Logger custom_components.filament, „Panel: …“). Damit lässt sich klären, warum Speichern in der Android-App den Dialog schließt.
+
 ## 0.6.1
 
 - Neue Spule speichern in der HA-App: Der Speichern-Knopf schickt kein Formular mehr ab, sondern speichert direkt. Kein Formular im Panel kann die Seite mehr neu laden (das schloss den Dialog ohne zu speichern).
