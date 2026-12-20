@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+- Speichern in der Android-App: Fehlermeldungen lösen keinen Folgefehler mehr aus (Scrollen zur Meldung war in der WebView nicht verfügbar und verdeckte die eigentliche Meldung „Method not implemented.“). Diagnose protokolliert Schritt und Stack.
+
 ## 0.6.2
 
 - Diagnose: Das Panel schreibt Start, Speichern, gesendete Daten, Fehler und Neuladen ins HA-Protokoll (Logger custom_components.filament, „Panel: …“). Damit lässt sich klären, warum Speichern in der Android-App den Dialog schließt.

@@ -986,10 +986,11 @@ class FilamentPanel extends HTMLElement {
     // Nie nativ absenden (würde die Seite neu laden), auch wenn unten etwas schiefgeht.
     f.addEventListener("submit", (e) => e.preventDefault());
     const showErr = (msg) => {
+      this._log(`Meldung: ${msg}`);
       const el = d.querySelector(".err");
       el.textContent = msg;
       el.hidden = false;
-      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      try { el.scrollIntoView({ block: "center" }); } catch (e) { /* ältere WebViews */ }
       this._toast(msg);
     };
     let busy = false;
@@ -999,14 +1000,19 @@ class FilamentPanel extends HTMLElement {
       e.preventDefault();
       if (busy) return;
       busy = true; save.disabled = true;
-      try { await doSave(); } catch (err) { this._log(`Speichern-Fehler: ${err?.message || err}`); showErr(`Fehler: ${err?.message || err}`); } finally { busy = false; save.disabled = false; }
+      try { await doSave(); } catch (err) { this._log(`Speichern-Fehler (Schritt ${step}): ${err?.message || err} | ${String(err?.stack || "").replace(/\s+/g, " ").slice(0, 900)}`); showErr(`Fehler: ${err?.message || err}`); } finally { busy = false; save.disabled = false; }
     };
+    let step = "start";
     const doSave = async () => {
       // Eigene Prüfung statt Browser-Validierung: die zeigt in der HA-App (Shadow-DOM-Dialog) oft keine Meldung.
-      const bad = [...f.elements].find((el) => el.name && el.validity && el.validity.badInput);
+      step = "pruefen";
+      const bad = Array.from(f.querySelectorAll("input[name]")).find((el) => el.validity && el.validity.badInput);
+      if (bad) this._log(`ungültiges Feld ${bad.name}`);
       if (bad) return showErr(`Ungültiger Wert im Feld „${bad.closest("div")?.querySelector("label")?.textContent || bad.name}“`);
-      if (!f.material.value.trim()) return showErr("Bitte ein Material angeben");
+      if (!(f.querySelector("[name=material]")?.value || "").trim()) return showErr("Bitte ein Material angeben");
+      step = "formdata";
       const data = this._formData(f);
+      step = "senden";
       const count = Math.max(1, Math.min(20, parseInt(data.count || "1", 10)));
       const loc = data.location;
       const doLabel = data.printlabel;
