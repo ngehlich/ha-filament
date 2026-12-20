@@ -407,6 +407,8 @@ class FilamentPanel extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><header></header><nav></nav><main></main>
       <button class="primary fab" id="add">+ Spule</button><dialog class="main"></dialog><dialog class="scan"></dialog>`;
     this._renderHeader();
+    // Kein Formular darf je nativ abgeschickt werden (das lädt die Seite neu und verwirft die Eingabe).
+    this.shadowRoot.addEventListener("submit", (e) => e.preventDefault(), true);
     this.shadowRoot.getElementById("add").onclick = () => this._edit(null);
     this.shadowRoot.querySelector("main").addEventListener("click", (e) => this._onMainClick(e));
     this._onKey = (e) => this._keyScan(e);
@@ -690,6 +692,7 @@ class FilamentPanel extends HTMLElement {
   _dlg(html, refresh) {
     const d = this.shadowRoot.querySelector("dialog.main");
     d.innerHTML = `<div class="dlg">${html}</div>`;
+    d.querySelectorAll("form").forEach((f) => f.setAttribute("action", "javascript:void(0)"));
     d.onclose = () => { this._refresh = null; };
     if (!d.open) d.showModal();
     this._refresh = refresh || null;
@@ -963,7 +966,7 @@ class FilamentPanel extends HTMLElement {
         ${id ? "" : `<div class="row"><div data-r="count"><label>Anzahl gleicher Spulen</label><input name="count" type="number" min="1" max="20" value="1"></div><div><label>Ort</label><select name="location"><option value="regal">${this.boxes().length ? "Ohne Box" : "Regal"}</option>${this.boxes().map((n) => `<option value="box:${n}" ${preset.location === `box:${n}` ? "selected" : ""}>Box ${n}</option>`).join("")}${this.d.printers.flatMap((p) => p.slots.map((sl) => `<option value="${esc(sl.location)}" ${preset.location === sl.location ? "selected" : ""}>${esc(p.name)} · ${esc(sl.label)}</option>`)).join("")}</select></div></div>
         <label style="display:flex;gap:8px;align-items:center" data-r="printlabel"><input type="checkbox" name="printlabel" checked> Danach Etikett drucken</label>`}
         <div class="err" hidden></div>
-        <div class="actions"><button type="button" data-a="cancel">Abbrechen</button><button class="primary" type="submit">Speichern</button></div>
+        <div class="actions"><button type="button" data-a="cancel">Abbrechen</button><button class="primary" type="button" data-a="save">Speichern</button></div>
       </form><datalist id="mats">${mats.map((m) => `<option value="${esc(m)}">`).join("")}</datalist><datalist id="vendors">${vendors.map((m) => `<option value="${esc(m)}">`).join("")}</datalist><datalist id="products"></datalist><datalist id="colors"></datalist>`);
     const f = d.querySelector("form");
     // Nie nativ absenden (würde die Seite neu laden), auch wenn unten etwas schiefgeht.
@@ -975,8 +978,16 @@ class FilamentPanel extends HTMLElement {
       el.scrollIntoView({ block: "center", behavior: "smooth" });
       this._toast(msg);
     };
+    let busy = false;
+    const save = d.querySelector("[data-a=save]");
+    save.onclick = () => f.onsubmit(new Event("submit", { cancelable: true }));
     f.onsubmit = async (e) => {
       e.preventDefault();
+      if (busy) return;
+      busy = true; save.disabled = true;
+      try { await doSave(); } finally { busy = false; save.disabled = false; }
+    };
+    const doSave = async () => {
       // Eigene Prüfung statt Browser-Validierung: die zeigt in der HA-App (Shadow-DOM-Dialog) oft keine Meldung.
       const bad = [...f.elements].find((el) => el.name && el.validity && el.validity.badInput);
       if (bad) return showErr(`Ungültiger Wert im Feld „${bad.closest("div")?.querySelector("label")?.textContent || bad.name}“`);
@@ -1447,4 +1458,9 @@ FilamentPanel.prototype._scan = function (onHit) {
 };
 
 // Nach einem Update kann die alte Version im selben Browser-Tab schon registriert sein.
-if (!customElements.get("filament-panel")) customElements.define("filament-panel", FilamentPanel);
+/* Eigener Elementname je Version: Bleibt die HA-App über ein Update hinweg offen,
+   lädt sie das neue Modul nach, ein schon definiertes Element würde aber die alte Klasse behalten. */
+const PANEL_VERSION = (() => { try { return new URL(import.meta.url).searchParams.get("v") || "dev"; } catch (e) { return "dev"; } })();
+const PANEL_TAG = `filament-panel-${PANEL_VERSION.replace(/[^a-z0-9]/gi, "-").toLowerCase()}`;
+if (!customElements.get(PANEL_TAG)) customElements.define(PANEL_TAG, class extends FilamentPanel {});
+if (!customElements.get("filament-panel")) customElements.define("filament-panel", class extends FilamentPanel {});

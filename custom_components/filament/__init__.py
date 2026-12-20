@@ -496,7 +496,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await panel_custom.async_register_panel(
         hass,
-        webcomponent_name="filament-panel",
+        webcomponent_name=f"filament-panel-{VERSION.replace('.', '-')}",
         frontend_url_path=PANEL_URL,
         module_url=f"{STATIC_URL}?v={VERSION}",
         sidebar_title="Filament",

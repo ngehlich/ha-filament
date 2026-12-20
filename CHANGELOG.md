@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+- Neue Spule speichern in der HA-App: Der Speichern-Knopf schickt kein Formular mehr ab, sondern speichert direkt. Kein Formular im Panel kann die Seite mehr neu laden (das schloss den Dialog ohne zu speichern).
+- Das Panel bekommt je Version einen eigenen Elementnamen. Bisher lief nach einem Update in einer offen gebliebenen HA-App weiter der alte Code, bis die App ganz neu gestartet wurde.
+- Doppeltes Antippen von Speichern legt keine zweite Spule an.
+
 ## 0.6.0
 
 - Neues Ereignis `filament_spool_changed`, wenn eine Spule angelegt, in eine andere Box gelegt, archiviert, gelöscht oder umbenannt wird (mit Code, lesbarem Namen, Box, vorheriger Box). Damit lassen sich andere Lagerverwaltungen wie Grocy per Automation abgleichen. Drucker rein/raus löst kein Ereignis aus, die Spule gehört weiter zu ihrer Box.
