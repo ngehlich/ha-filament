@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.2
+
+- Kein „Extern ohne Spule“ mehr zu Druckbeginn: Der K2 meldet den aktiven CFS-Slot oft erst Minuten nach dem Start. Der Verbrauch bis dahin wird jetzt zurückgehalten und dem ersten gemeldeten Slot zugeschrieben. Nur wenn während des ganzen Drucks kein Slot kommt, bleibt er wie bisher zum Zuordnen.
+
 ## 0.8.1
 
 - Etikett nachträglich ändern: Beim Bearbeiten einer Spule gibt es jetzt das Feld „Etikett“. Ein vorgedrucktes Etikett scannen, dann bekommt die Spule diese Nummer (Verlauf, Druckaufträge und Foto ziehen mit).

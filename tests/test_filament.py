@@ -329,3 +329,34 @@ async def test_relabel_existing_spool(hass: HomeAssistant, hass_ws_client, hass_
     # neue Spulen bekommen danach Nummern hinter 50
     c = (await _call(hass, "add_spool", material="ABS"))["spool"]
     assert int(c["id"]) > 50
+
+
+async def test_slot_unknown_at_start_goes_to_first_reported_slot(hass: HomeAssistant):
+    _printer(hass)
+    hass.states.async_set(LEN, "100.0")
+    hass.states.async_set(ACTIVE, "unknown")
+    hass.states.async_set(STATUS, "completed", {"file": "/mnt/old.gcode"})
+    await _setup(hass)
+    store = hass.data[DOMAIN].store
+    blue = dict((await _call(hass, "add_spool", material="PLA", name="Blau"))["spool"])
+    await _call(hass, "assign", spool=blue["code"], printer="k2", slot="box_1_slot_3")
+    await _set(hass, STATUS, "printing", {"file": "/mnt/aachen.gcode"})
+    await _set(hass, LEN, "0.0")
+    await _set(hass, LEN, "30.0")  # 0,3 m, K2 meldet noch keinen Slot
+    await _set(hass, ACTIVE, "box_1_slot_3")
+    await _set(hass, LEN, "130.0")
+    await _set(hass, STATUS, "completed", {"file": "/mnt/aachen.gcode"})
+    await hass.async_block_till_done()
+    job = store.jobs[-1]
+    assert [u["slot"] for u in job["usage"]] == ["box_1_slot_3"]
+    assert job["usage"][0]["mm"] == 1300 and job["mm"] == 1300
+    # Ganzer Druck ohne Slotmeldung: wie bisher „Extern ohne Spule“ zum Zuordnen
+    await _set(hass, ACTIVE, "unknown")
+    await _set(hass, STATUS, "printing", {"file": "/mnt/b.gcode"})
+    hass.data[DOMAIN].store.tracker["k2"]["slot"] = None
+    await _set(hass, LEN, "0.0")
+    await _set(hass, LEN, "50.0")
+    await _set(hass, STATUS, "completed", {"file": "/mnt/b.gcode"})
+    await hass.async_block_till_done()
+    job = store.jobs[-1]
+    assert job["file"] == "b.gcode" and [(u["slot"], u["spool"], u["mm"]) for u in job["usage"]] == [("extern", None, 500)]

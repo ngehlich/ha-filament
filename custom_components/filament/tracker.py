@@ -156,6 +156,7 @@ class Tracker:
                 slot = normalize_slot(new.state if new else None, p)
                 if slot:
                     self._state(p.key)["slot"] = slot
+                    self._flush_pending(p, slot)
             elif ent == p.status:
                 self._on_status(p, new)
 
@@ -166,7 +167,8 @@ class Tracker:
         f = st.attributes.get("file") if st else None
         return f.rsplit("/", 1)[-1] if f else None
 
-    def _current_slot(self, p: Printer) -> str:
+    def _current_slot(self, p: Printer) -> str | None:
+        """Aktiver Slot; None, solange ein Drucker mit CFS noch keinen meldet."""
         if not p.active:
             return EXTERN
         # Der Slot wird über die Ereignisse in Reihenfolge mitgeschrieben; nur ohne
@@ -175,7 +177,20 @@ class Tracker:
         if not st.get("slot"):
             cur = self.hass.states.get(p.active)
             st["slot"] = normalize_slot(cur.state if cur else None, p)
-        return st.get("slot") or EXTERN
+        if st.get("slot"):
+            return st["slot"]
+        # Mit CFS meldet der K2 den Slot zu Druckbeginn oft erst Minuten später („unbekannt“).
+        # Dann den Verbrauch zurückhalten und dem ersten gemeldeten Slot zuschreiben, statt „Extern“.
+        return None if len(p.slots) > 1 else EXTERN
+
+    @callback
+    def _flush_pending(self, p: Printer, slot: str) -> None:
+        st = self._state(p.key)
+        mm = st.get("pending_mm") or 0
+        st["pending_mm"] = 0
+        job = self.store.job(st.get("job"))
+        if mm > 0 and job is not None and self.store.auto_track:
+            self.store.track_usage(p.key, slot, mm, job["id"])
 
     @callback
     def _on_length(self, p: Printer, cm: float | None) -> None:
@@ -205,10 +220,18 @@ class Tracker:
         if not self.store.auto_track:
             self.store.schedule_save()
             return
-        self.store.track_usage(p.key, self._current_slot(p), delta * 10, st["job"])
+        slot = self._current_slot(p)
+        if slot is None:
+            st["pending_mm"] = round((st.get("pending_mm") or 0) + delta * 10, 1)
+            self.store.schedule_save()
+            return
+        self._flush_pending(p, slot)
+        self.store.track_usage(p.key, slot, delta * 10, st["job"])
 
     @callback
     def _begin(self, p: Printer, st: dict[str, Any]) -> None:
+        if st.get("pending_mm"):
+            self._flush_pending(p, EXTERN)
         file = self._file(p)
         job = self.store.start_job(p.key, file)
         st["job"] = job["id"]
@@ -232,6 +255,9 @@ class Tracker:
             elif job.get("end"):
                 self.store.reopen_job(job["id"])
         elif new.state in FINISHED and job and not job.get("end"):
+            if st.get("pending_mm"):
+                # Kein Slot gemeldet: wie bisher als „ohne Spule“ zum Zuordnen
+                self._flush_pending(p, EXTERN)
             done = self.store.finish_job(job["id"], new.state)
             if done:
                 self.hass.bus.async_fire(f"{DOMAIN}_job_finished", _job_event(done, p))
