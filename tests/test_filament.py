@@ -272,3 +272,31 @@ async def test_spool_changed_event(hass: HomeAssistant):
     await hass.data[DOMAIN].store.async_remove(a["id"])
     await _settle(hass)
     assert events[-1]["action"] == "removed" and events[-1]["removed"]
+
+
+async def test_photo(hass: HomeAssistant, hass_ws_client, hass_client_no_auth):
+    import base64
+
+    await _setup(hass)
+    sp = (await _call(hass, "add_spool", material="PLA"))["spool"]
+    jpeg = b"\xff\xd8\xff\xe0" + b"x" * 100 + b"\xff\xd9"
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "filament/photo", "spool": sp["id"], "data": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()})
+    res = await ws.receive_json()
+    assert res["success"], res
+    token = res["result"]["spool"]["photo"]
+    assert token
+    client = await hass_client_no_auth()
+    r = await client.get(f"/api/filament/foto/{sp['id']}/{token}.jpg")
+    assert r.status == 200 and await r.read() == jpeg
+    r = await client.get(f"/api/filament/foto/{sp['id']}/falsch.jpg")
+    assert r.status == 404
+    # kein JPEG
+    await ws.send_json({"id": 2, "type": "filament/photo", "spool": sp["id"], "data": base64.b64encode(b"GIF89a").decode()})
+    assert not (await ws.receive_json())["success"]
+    # entfernen
+    await ws.send_json({"id": 3, "type": "filament/photo", "spool": sp["id"], "data": None})
+    res = await ws.receive_json()
+    assert res["result"]["spool"]["photo"] is None
+    r = await client.get(f"/api/filament/foto/{sp['id']}/{token}.jpg")
+    assert r.status == 404

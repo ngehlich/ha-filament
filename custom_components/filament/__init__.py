@@ -49,6 +49,7 @@ from .const import (
     STATIC_URL,
     VERSION,
 )
+from . import photos
 from .store import FilamentStore, location_key
 from .tracker import Printer, Tracker, discover, slot_label
 
@@ -342,7 +343,21 @@ async def _save(hass, rt: Runtime, msg) -> dict[str, Any]:
 
 async def _remove(hass, rt: Runtime, msg) -> dict[str, Any]:
     await rt.store.async_remove(msg["spool"])
+    await photos.async_delete(hass, msg["spool"])
     return {}
+
+
+async def _photo(hass, rt: Runtime, msg) -> dict[str, Any]:
+    """Foto setzen (JPEG als Data-URL) oder mit data=None entfernen."""
+    sid = msg["spool"]
+    rt.store._get(sid)  # gibt es die Spule?
+    if msg.get("data"):
+        raw = photos.decode(msg["data"])
+        token = await photos.async_save(hass, sid, raw)
+    else:
+        await photos.async_delete(hass, sid)
+        token = None
+    return {"spool": await rt.store.async_set_photo(sid, token)}
 
 
 async def _assign(hass, rt: Runtime, msg) -> dict[str, Any]:
@@ -399,6 +414,10 @@ WS_COMMANDS = [
         _reserve_labels,
     ),
     _ws_handler({vol.Required("type"): "filament/remove", **_SPOOL}, _remove),
+    _ws_handler(
+        {vol.Required("type"): "filament/photo", **_SPOOL, vol.Optional("data"): vol.Any(None, cv.string)},
+        _photo,
+    ),
     _ws_handler(
         {vol.Required("type"): "filament/assign", vol.Optional("spool"): vol.Any(None, cv.string), vol.Required("location"): cv.string},
         _assign,
@@ -498,6 +517,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 StaticPathConfig(CATALOG_URL, str(CATALOG_FILE), True),
             ]
         )
+        hass.http.register_view(photos.PhotoView())
         for cmd in (*WS_COMMANDS, ws_subscribe, ws_log):
             websocket_api.async_register_command(hass, cmd)
         hass.data[REGISTERED] = True

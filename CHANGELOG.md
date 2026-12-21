@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- Spulenfoto: Im Spulenformular „Foto aufnehmen“ (Kamera, Kreis als Hilfe) oder „Aus Datei“. Das Panel schneidet die Bildmitte quadratisch aus und speichert sie als kleines JPEG (256 px) unter /config/filament/fotos.
+- Überall, wo bisher der Farbpunkt war (Drucker, Lager, Boxen, Details, Etikettenauswahl), erscheint das runde Foto. Ohne Foto bleibt der Farbpunkt. Etiketten drucken weiter die Farbe.
+- Farbe aus dem Foto: Ist noch keine Farbe eingetragen, wird sie übernommen, sonst per Knopf „Farbe übernehmen“.
+- Fotos werden über einen Link mit geheimem Schlüssel je Spule ausgeliefert; beim Löschen der Spule wird das Foto mitgelöscht.
+
 ## 0.6.4
 
 - Speichern in der HA-App behoben: Die App ersetzt per Polyfill die Feldliste von Formularen (form.elements), beim Durchlaufen kam „Method not implemented.“. Die Felder werden jetzt direkt gesucht.

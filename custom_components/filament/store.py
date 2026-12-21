@@ -323,6 +323,13 @@ class FilamentStore:
             await self._commit()
         return spool
 
+    async def async_set_photo(self, sid: str, token: str | None) -> dict[str, Any]:
+        async with self.lock:
+            spool = self._get(sid)
+            spool["photo"] = token
+            await self._commit()
+        return spool
+
     async def async_remove(self, sid: str) -> None:
         async with self.lock:
             self._get(sid)

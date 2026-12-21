@@ -104,8 +104,15 @@ const colorDist = (a, b) => {
   const x = hexRgb(a), y = hexRgb(b);
   return x && y ? Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) : 999;
 };
-const swatch = (c, size = 36) =>
-  `<span class="sw" style="--c:${esc(c || "#888")};width:${size}px;height:${size}px"></span>`;
+const photoUrl = (s) => `/api/filament/foto/${encodeURIComponent(s.id)}/${encodeURIComponent(s.photo)}.jpg`;
+/* Farbpunkt; mit einer Spule statt einer Farbe zeigt er ihr Foto, falls vorhanden. */
+const swatch = (c, size = 36) => {
+  if (c && typeof c === "object") {
+    if (c.photo) return `<span class="sw ph" style="--c:${esc(c.color || "#888")};width:${size}px;height:${size}px;background-image:url('${photoUrl(c)}')"></span>`;
+    c = c.color;
+  }
+  return `<span class="sw" style="--c:${esc(c || "#888")};width:${size}px;height:${size}px"></span>`;
+};
 const spoolTitle = (s) => [s.material, s.vendor, s.product, s.name].filter(Boolean).join(" · ");
 let CATALOG = null;
 const loadCatalog = (v) => CATALOG || (CATALOG = fetch(`/filament_static/catalog.json?v=${encodeURIComponent(v || "")}`).then((r) => (r.ok ? r.json() : null)).catch(() => null));
@@ -286,6 +293,7 @@ h2 small{text-transform:none;letter-spacing:0;font-weight:400}
 .item.low{border-color:rgba(255,166,0,.7);background:rgba(255,166,0,.10)}
 .item.arch{opacity:.6}
 .sw{display:inline-block;flex:none;border-radius:50%;background:var(--c);border:1px solid rgba(127,127,127,.6);box-shadow:inset 0 0 0 3px rgba(255,255,255,.25)}
+.sw.ph{background-size:cover;background-position:center;box-shadow:none}
 .bar{height:6px;border-radius:3px;background:var(--divider-color);overflow:hidden;margin-top:6px}
 .bar i{display:block;height:100%;background:var(--success-color,#43a047)}
 .bar.low i{background:var(--warning-color,#ffa600)}
@@ -344,6 +352,9 @@ input[type=checkbox]{width:auto}
 .videobox{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:4/3;margin:12px 0}
 .videobox video{width:100%;height:100%;object-fit:cover;display:block}
 .videobox .frame{position:absolute;inset:30% 8%;border:3px solid rgba(255,255,255,.85);border-radius:12px;box-shadow:0 0 0 999px rgba(0,0,0,.25)}
+.videobox .frame.round{inset:10% auto;left:50%;aspect-ratio:1;transform:translateX(-50%);border-radius:50%}
+.photorow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sw.nophoto{display:inline-flex;align-items:center;justify-content:center;background:var(--secondary-background-color,#eee);color:var(--secondary-text-color);box-shadow:none}
 .scanmsg{color:var(--secondary-text-color);min-height:1.4em}
 .videobox{cursor:crosshair;touch-action:manipulation}
 .videobox .focusring{position:absolute;width:64px;height:64px;margin:-32px 0 0 -32px;border:2px solid #ffd54f;border-radius:50%;pointer-events:none;opacity:0}
@@ -542,7 +553,7 @@ class FilamentPanel extends HTMLElement {
     if (!s) return `<button class="slot emptyslot" data-slot="${esc(slot.location)}"><span class="lab">${esc(slot.label)}</span><span>+ Spule</span></button>`;
     const cls = s.remaining <= 0 ? "empty" : this.isLow(s) ? "low" : "";
     return `<button class="slot" data-slot="${esc(slot.location)}"><span class="lab">${esc(slot.label)} · ${esc(s.code)}</span>
-      <span class="row1">${swatch(s.color, 22)}<span class="nm">${esc([s.material, s.name].filter(Boolean).join(" "))}</span></span>
+      <span class="row1">${swatch(s, 22)}<span class="nm">${esc([s.material, s.name].filter(Boolean).join(" "))}</span></span>
       <span class="g">${fmtG(s.remaining)}</span><span class="bar ${cls}"><i style="width:${pct(s)}%"></i></span></button>`;
   }
 
@@ -566,7 +577,7 @@ class FilamentPanel extends HTMLElement {
       const loc = `box:${n}`;
       const inBox = this.d.spools.filter((s) => !s.archived && s.location === loc);
       const out = this.d.spools.filter((s) => !s.archived && s.home === loc && s.location !== loc && s.location !== "regal");
-      const dots = inBox.map((s) => swatch(s.color, 26)).concat(out.map((s) => `<span class="away" title="im Drucker">${swatch(s.color, 26)}</span>`));
+      const dots = inBox.map((s) => swatch(s, 26)).concat(out.map((s) => `<span class="away" title="im Drucker">${swatch(s, 26)}</span>`));
       while (dots.length < size) dots.push('<span class="freeplace"></span>');
       const kg = inBox.reduce((a, s) => a + (s.remaining || 0), 0) / 1000;
       return `<button class="box ${inBox.length > size ? "over" : ""}" data-box="${n}"><span class="bh"><b>Box ${n}</b><span>${inBox.length}/${size}</span></span>
@@ -600,7 +611,7 @@ class FilamentPanel extends HTMLElement {
 
   _spoolRow(s, action, extra = "") {
     const cls = s.archived ? "arch" : this.isLow(s) ? "low" : "";
-    return `<button class="item ${cls}" data-${action}="${esc(s.id)}" ${extra}>${swatch(s.color)}
+    return `<button class="item ${cls}" data-${action}="${esc(s.id)}" ${extra}>${swatch(s)}
       <div class="main"><div class="t">${esc(spoolTitle(s))}</div><div class="sub">${esc(s.code)} · ${esc(this.locLabel(s.location))}</div></div>
       <div class="amount">${fmtG(s.remaining)}<small>${pct(s)} %</small></div></button>`;
   }
@@ -616,7 +627,7 @@ class FilamentPanel extends HTMLElement {
       const uses = (j.usage || []).map((u) => {
         const s = u.spool && this.spool(u.spool);
         if (!u.spool) return `<button class="pill open" data-assign="${esc(j.id)}" data-aslot="${esc(u.slot)}">⚠ ${esc(this._slotName(j.printer, u.slot))}: ${(u.mm / 1000).toFixed(1)} m ohne Spule → zuordnen</button>`;
-        return `<button class="pill" data-open="${esc(u.spool)}">${swatch(s?.color, 18)}${esc(s ? s.code : "gelöscht")} · ${u.grams.toFixed(1)} g</button>`;
+        return `<button class="pill" data-open="${esc(u.spool)}">${swatch(s, 18)}${esc(s ? s.code : "gelöscht")} · ${u.grams.toFixed(1)} g</button>`;
       }).join("");
       return `<div class="item job" style="display:block"><div style="display:flex;gap:8px;align-items:baseline"><div class="t" style="flex:1">${esc(j.file || "Druck")}</div><b>${total.toFixed(1)} g</b></div>
         <div class="sub">${esc(src)} · ${esc(fmtDT(j.start))} · ${esc(st)}${j.mm ? ` · ${(j.mm / 1000).toFixed(1)} m` : ""}</div><div class="use">${uses}</div></div>`;
@@ -727,7 +738,7 @@ class FilamentPanel extends HTMLElement {
       return `<li>${esc(fmtDT(h.ts))} · ${esc(k)} ${g}${h.file ? ` · ${esc(h.file)}` : ""}${h.note ? ` · ${esc(h.note)}` : ""}</li>`;
     }).join("");
     const cls = s.remaining <= 0 ? "empty" : this.isLow(s) ? "low" : "";
-    const d = this._dlg(`<h3>${swatch(s.color, 40)}<span>${esc(spoolTitle(s))}</span></h3>
+    const d = this._dlg(`<h3>${swatch(s, 40)}<span>${esc(spoolTitle(s))}</span></h3>
       <div class="meta">${esc(s.code)} · ${esc(this.locLabel(s.location))}${s.archived ? " · archiviert" : ""}</div>
       <div class="big">${fmtG(s.remaining)} <small>von ${fmtG(s.initial_weight)} · ${pct(s)} %</small></div>
       <div class="bar ${cls}"><i style="width:${pct(s)}%"></i></div>
@@ -776,9 +787,9 @@ class FilamentPanel extends HTMLElement {
     const s = this.spool(id);
     const rows = this.d.printers.map((p) => `<div class="lbl2">${esc(p.name)}</div><div class="slots">${p.slots.map((sl) => {
       const cur = this.d.spools.find((x) => x.location === sl.location);
-      return `<button class="slot ${cur ? "" : "emptyslot"}" data-loc="${esc(sl.location)}"><span class="lab">${esc(sl.label)}</span>${cur ? `<span class="row1">${swatch(cur.color, 18)}<span class="nm">${esc(cur.code)}</span></span><span class="hint">geht zurück: ${esc(this.backLabel(cur))}</span>` : "<span>frei</span>"}</button>`;
+      return `<button class="slot ${cur ? "" : "emptyslot"}" data-loc="${esc(sl.location)}"><span class="lab">${esc(sl.label)}</span>${cur ? `<span class="row1">${swatch(cur, 18)}<span class="nm">${esc(cur.code)}</span></span><span class="hint">geht zurück: ${esc(this.backLabel(cur))}</span>` : "<span>frei</span>"}</button>`;
     }).join("")}</div>`).join("");
-    const d = this._dlg(`<h3>${swatch(s.color, 32)}${esc(s.code)} einlegen</h3>${rows || '<div class="empty">Keine Drucker erkannt.</div>'}
+    const d = this._dlg(`<h3>${swatch(s, 32)}${esc(s.code)} einlegen</h3>${rows || '<div class="empty">Keine Drucker erkannt.</div>'}
       <div class="actions"><button data-a="back">Zurück</button></div>`);
     d.querySelectorAll("[data-loc]").forEach((b) => (b.onclick = async () => {
       await this._ws({ type: "filament/assign", spool: id, location: b.dataset.loc });
@@ -791,7 +802,7 @@ class FilamentPanel extends HTMLElement {
   _storeDialog(id) {
     const s = this.spool(id);
     const size = this.d.options.box_size || 6;
-    const d = this._dlg(`<h3>${swatch(s.color, 32)}${esc(s.code)} einlagern</h3>
+    const d = this._dlg(`<h3>${swatch(s, 32)}${esc(s.code)} einlagern</h3>
       <div class="slots">${this.boxes().map((n) => {
         const c = this.d.spools.filter((x) => !x.archived && x.location === `box:${n}`).length;
         return `<button class="slot ${c ? "" : "emptyslot"}" data-loc="box:${n}"><span class="lab">Box ${n}</span><span>${c}/${size}${c >= size ? " · voll" : ""}</span></button>`;
@@ -892,7 +903,7 @@ class FilamentPanel extends HTMLElement {
   _weighDialog(id) {
     const s = this.spool(id);
     const hasScale = !!this.d.options.scale;
-    const d = this._dlg(`<h3>${swatch(s.color, 32)}${esc(s.code)} wiegen</h3>
+    const d = this._dlg(`<h3>${swatch(s, 32)}${esc(s.code)} wiegen</h3>
       ${s.spool_weight == null ? `<div class="notice">Leergewicht der Spule fehlt. Trag es ein (z. B. von einer leeren Spule gleicher Marke).</div>` : ""}
       <form>
         <label>Leergewicht der Spule (g)</label><input name="spool_weight" type="number" step="1" min="0" value="${s.spool_weight ?? ""}" required>
@@ -917,7 +928,7 @@ class FilamentPanel extends HTMLElement {
 
   _useDialog(id) {
     const s = this.spool(id);
-    const d = this._dlg(`<h3>${swatch(s.color, 32)}Verbrauch buchen</h3><div class="meta">${esc(s.code)} · Rest ${fmtG(s.remaining)}</div>
+    const d = this._dlg(`<h3>${swatch(s, 32)}Verbrauch buchen</h3><div class="meta">${esc(s.code)} · Rest ${fmtG(s.remaining)}</div>
       <form><div class="row"><div><label>Gramm</label><input name="grams" type="number" step="0.1" min="0" required autofocus></div>
       <div><label>oder Meter</label><input name="m" type="number" step="0.01" min="0"></div></div>
       <label>Notiz</label><input name="note" placeholder="z. B. Fehldruck, Druck am anderen Drucker">
@@ -967,6 +978,9 @@ class FilamentPanel extends HTMLElement {
         <div class="row"><div><label>Produkt</label><input name="product" list="products" value="${v("product")}" placeholder="z. B. Hyper PLA"></div>
         <div><label>Farbname</label><input name="name" list="colors" value="${v("name")}" placeholder="z. B. Galaxy Black"></div></div>
         <div class="hint" data-r="cathint"></div>
+        <label>Foto</label><div class="photorow"><span class="phprev">${s.photo_data && s.photo_data !== "-" ? `<span class="sw ph" style="width:56px;height:56px;background-image:url('${s.photo_data}')"></span>` : s.photo && s.photo_data !== "-" ? swatch(s, 56) : '<span class="sw nophoto" style="width:56px;height:56px">–</span>'}</span>
+          <button type="button" data-a="photo">Foto aufnehmen</button><button type="button" class="outline" data-a="photodel" ${(s.photo || s.photo_data) && s.photo_data !== "-" ? "" : "hidden"}>Entfernen</button>
+          <button type="button" class="outline" data-a="photocolor" hidden>Farbe übernehmen</button><input type="hidden" name="photo_data" value="${esc(s.photo_data || "")}"></div>
         <label>Farbe</label><div class="colorrow"><input type="color" name="colorpick" value="${esc(s.color || "#888888")}"><input name="color" value="${v("color")}" placeholder="#rrggbb"></div>
         <div class="row3"><div><label>Netto neu (g)</label><input name="initial_weight" type="number" step="1" min="0" value="${v("initial_weight")}"></div>
         <div><label>Rest (g)</label><input name="remaining" type="number" step="0.1" min="0" value="${v("remaining")}" placeholder="= Netto"></div>
@@ -1016,10 +1030,13 @@ class FilamentPanel extends HTMLElement {
       const count = Math.max(1, Math.min(20, parseInt(data.count || "1", 10)));
       const loc = data.location;
       const doLabel = data.printlabel;
-      delete data.count; delete data.location; delete data.printlabel;
+      const photo = data.photo_data;
+      delete data.count; delete data.location; delete data.printlabel; delete data.photo_data;
+      const setPhoto = async (sid) => { if (photo) await this.hass.callWS({ type: "filament/photo", spool: sid, data: photo === "-" ? null : photo }); };
       try {
         if (id) {
           await this.hass.callWS({ type: "filament/save", spool: id, ...data });
+          await setPhoto(id);
           this._detail(id);
         } else {
           const made = [];
@@ -1028,6 +1045,7 @@ class FilamentPanel extends HTMLElement {
             const r = await this.hass.callWS({ type: "filament/save", ...data, ...(loc && loc !== "regal" && (i === 0 || loc.startsWith("box:")) ? { location: loc } : {}) });
             made.push(r.spool);
           }
+          for (const m of made) await setPhoto(m.id);
           
           this._toast(made.length > 1 ? `${made.length} Spulen angelegt: ${made[0].code} – ${made[made.length - 1].code}` : `${made[0].code} angelegt`);
           await this._load();
@@ -1039,6 +1057,28 @@ class FilamentPanel extends HTMLElement {
       }
     };
     try {
+      const pd = f.querySelector("[name=photo_data]");
+      const prev = d.querySelector(".phprev");
+      const pcol = d.querySelector("[data-a=photocolor]");
+      d.querySelector("[data-a=photo]").onclick = async () => {
+        const res = await this._photoCapture();
+        if (!res) return;
+        pd.value = res.data;
+        prev.innerHTML = `<span class="sw ph" style="width:56px;height:56px;background-image:url('${res.data}')"></span>`;
+        d.querySelector("[data-a=photodel]").hidden = false;
+        if (!f.color.value) { f.color.value = res.color; f.colorpick.value = res.color; }
+        else if (res.color.toLowerCase() !== f.color.value.toLowerCase()) {
+          pcol.innerHTML = `${swatch(res.color, 18)} Farbe übernehmen`;
+          pcol.hidden = false;
+          pcol.onclick = () => { f.color.value = res.color; f.colorpick.value = res.color; pcol.hidden = true; };
+        }
+      };
+      d.querySelector("[data-a=photodel]").onclick = () => {
+        pd.value = "-";
+        prev.innerHTML = '<span class="sw nophoto" style="width:56px;height:56px">–</span>';
+        d.querySelector("[data-a=photodel]").hidden = true;
+        pcol.hidden = true;
+      };
       f.colorpick.oninput = () => (f.color.value = f.colorpick.value);
       f.color.oninput = () => { if (/^#[0-9a-f]{6}$/i.test(f.color.value)) f.colorpick.value = f.color.value; };
       f.material.oninput = () => (f.density.placeholder = densityFor(f.material.value));
@@ -1154,7 +1194,7 @@ class FilamentPanel extends HTMLElement {
       <div data-mode="spools">
         <div class="meta">Etiketten mit Material und Farbe für vorhandene Spulen.</div>
         <div class="actions left"><button class="outline" data-a="all">Alle wählen</button></div>
-        <div class="pick">${list.map((s) => `<label class="item" style="cursor:pointer"><input type="checkbox" value="${esc(s.id)}" ${pre.includes(s.id) ? "checked" : ""}>${swatch(s.color, 24)}<div class="main"><div class="t">${esc(s.code)} · ${esc(spoolTitle(s))}</div></div></label>`).join("") || '<div class="hint">Keine Spulen.</div>'}</div>
+        <div class="pick">${list.map((s) => `<label class="item" style="cursor:pointer"><input type="checkbox" value="${esc(s.id)}" ${pre.includes(s.id) ? "checked" : ""}>${swatch(s, 24)}<div class="main"><div class="t">${esc(s.code)} · ${esc(spoolTitle(s))}</div></div></label>`).join("") || '<div class="hint">Keine Spulen.</div>'}</div>
       </div>
       <div class="row"><div><label class="lbl2">Format</label><select data-a="fmt"><option value="single">Einzeletikett 50 × 30 mm (Etikettendrucker)</option><option value="l7159">Avery Zweckform L7159 (A4, 24 × 63,5 × 33,9 mm)</option></select></div>
       <div data-skip><label class="lbl2">Bogen beginnt bei Etikett</label><select data-a="skip">${Array.from({ length: 24 }, (_, i) => `<option value="${i}">Nr. ${i + 1}${i ? ` (${i} schon benutzt)` : ""}</option>`).join("")}</select></div></div>
@@ -1256,6 +1296,71 @@ class FilamentPanel extends HTMLElement {
     } else if (e.key.length === 1) this._keybuf += e.key;
   }
 }
+/* Foto der Spule: quadratischer Ausschnitt aus der Bildmitte, 256 px JPEG, dazu die mittlere Farbe. */
+FilamentPanel.prototype._photoCapture = function () {
+  const dlg = this.shadowRoot.querySelector("dialog.scan");
+  const $ = (q) => dlg.querySelector(q);
+  let pref = {};
+  try { pref = JSON.parse(localStorage.getItem("filament.scanner")) || {}; } catch (e) { /* egal */ }
+  return new Promise((resolve) => {
+    let stream = null, finished = false;
+    const finish = (res) => {
+      if (finished) return;
+      finished = true;
+      stream?.getTracks().forEach((t) => t.stop());
+      stream = null;
+      if (dlg.open) dlg.close();
+      resolve(res);
+    };
+    const grab = (src, w, h) => {
+      const side = Math.min(w, h) * 0.8;
+      const c = document.createElement("canvas");
+      c.width = c.height = 256;
+      const g = c.getContext("2d");
+      g.drawImage(src, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 256, 256);
+      const px = g.getImageData(64, 64, 128, 128).data;
+      let r = 0, gg = 0, b = 0;
+      for (let i = 0; i < px.length; i += 4) { r += px[i]; gg += px[i + 1]; b += px[i + 2]; }
+      const n = px.length / 4;
+      const hex = (v) => Math.round(v / n).toString(16).padStart(2, "0");
+      finish({ data: c.toDataURL("image/jpeg", 0.82), color: `#${hex(r)}${hex(gg)}${hex(b)}` });
+    };
+    dlg.innerHTML = `<div class="dlg"><h3>Spule fotografieren</h3>
+      <div class="videobox"><video playsinline muted></video><div class="frame round"></div></div>
+      <div class="scanmsg">Filament in den Kreis halten, am besten bei gutem Licht.</div>
+      <input type="file" accept="image/*" capture="environment" hidden>
+      <div class="actions"><button type="button" data-a="file">Aus Datei</button><button type="button" data-a="close">Abbrechen</button><button type="button" class="primary" data-a="shot" disabled>Auslösen</button></div></div>`;
+    dlg.onclose = () => finish(null);
+    dlg.showModal();
+    const video = $("video"), file = $("input[type=file]");
+    $("[data-a=close]").onclick = () => finish(null);
+    $("[data-a=file]").onclick = () => file.click();
+    file.onchange = () => {
+      const fl = file.files && file.files[0];
+      if (!fl) return;
+      const img = new Image();
+      img.onload = () => { grab(img, img.naturalWidth, img.naturalHeight); URL.revokeObjectURL(img.src); };
+      img.onerror = () => ($(".scanmsg").textContent = "Bild lässt sich nicht lesen.");
+      img.src = URL.createObjectURL(fl);
+    };
+    $("[data-a=shot]").onclick = () => { if (video.videoWidth) grab(video, video.videoWidth, video.videoHeight); };
+    if (!canLiveScan()) { $(".videobox").hidden = true; $(".scanmsg").textContent = "Kamera geht nur über HTTPS. Wähle ein Foto aus."; return; }
+    const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    const open = (v) => navigator.mediaDevices.getUserMedia({ video: v, audio: false });
+    (pref.camera ? open({ deviceId: { exact: pref.camera }, ...size }).catch(() => open({ facingMode: { ideal: "environment" }, ...size })) : open({ facingMode: { ideal: "environment" }, ...size }))
+      .then(async (st) => {
+        if (finished) { st.getTracks().forEach((t) => t.stop()); return; }
+        stream = st;
+        const track = st.getVideoTracks()[0];
+        try { if ((track.getCapabilities?.().focusMode || []).includes("continuous")) await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); } catch (e) { /* egal */ }
+        video.srcObject = st;
+        await video.play().catch(() => {});
+        $("[data-a=shot]").disabled = false;
+      })
+      .catch(() => { $(".videobox").hidden = true; $(".scanmsg").textContent = "Kamera nicht verfügbar. Wähle ein Foto aus."; });
+  });
+};
+
 FilamentPanel.prototype._scan = function (onHit) {
   const version = this.panel?.config?.version || "0";
   const scan = this.shadowRoot.querySelector("dialog.scan");
