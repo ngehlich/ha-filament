@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- Herstellercode lernt mit: Ist ein gescannter oder eingetippter Barcode schon von einer Spule bekannt, bietet das Formular „Daten übernehmen“ (Hersteller, Produkt, Material, Farbe, Gewichte, Preis, Foto).
+- Scan eines bekannten Herstellercodes oben im Panel zeigt alle Spulen mit diesem Code und „Neue Spule wie diese“ (schon ausgefüllt).
+- „Aus CFS übernehmen“: Liest der K2 eine Creality-RFID-Rolle im CFS, übernimmt das Formular Hersteller, Produkt (mit Katalog-Gewichten), Material, Farbe und den Slot als Ort.
+- Bearbeiten einer vorhandenen Spule behält beim Neuaufbau (z. B. nach Code-Scan) die Eingaben.
+
 ## 0.7.0
 
 - Spulenfoto: Im Spulenformular „Foto aufnehmen“ (Kamera, Kreis als Hilfe) oder „Aus Datei“. Das Panel schneidet die Bildmitte quadratisch aus und speichert sie als kleines JPEG (256 px) unter /config/filament/fotos.

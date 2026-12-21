@@ -353,6 +353,8 @@ input[type=checkbox]{width:auto}
 .videobox video{width:100%;height:100%;object-fit:cover;display:block}
 .videobox .frame{position:absolute;inset:30% 8%;border:3px solid rgba(255,255,255,.85);border-radius:12px;box-shadow:0 0 0 999px rgba(0,0,0,.25)}
 .videobox .frame.round{inset:10% auto;left:50%;aspect-ratio:1;transform:translateX(-50%);border-radius:50%}
+.fillrow{margin:8px 0}.fillrow .cfslist{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.notice.fill{margin:8px 0}
 .photorow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .sw.nophoto{display:inline-flex;align-items:center;justify-content:center;background:var(--secondary-background-color,#eee);color:var(--secondary-text-color);box-shadow:none}
 .scanmsg{color:var(--secondary-text-color);min-height:1.4em}
@@ -964,12 +966,16 @@ class FilamentPanel extends HTMLElement {
   }
 
   _edit(id, preset = {}) {
-    const s = id ? this.spool(id) : { material: "PLA", diameter: 1.75, initial_weight: 1000, ...preset };
+    const s = id ? { ...this.spool(id), ...preset } : { material: "PLA", diameter: 1.75, initial_weight: 1000, ...preset };
     const free = this.d.free_labels || [];
     const vendors = [...new Set(this.d.spools.map((x) => x.vendor).filter(Boolean))].sort();
     const mats = [...new Set([...MATERIALS, ...this.d.spools.map((x) => x.material).filter(Boolean)])];
     const v = (k) => esc(s[k] ?? "");
+    const cfs = this._cfsSlots();
+    const tpl = s.barcode ? this._barcodeTemplate(s.barcode, id) : null;
     const d = this._dlg(`<h3>${id ? `${esc(s.code)} bearbeiten` : "Neue Spule"}</h3>
+      ${tpl && !s._filled ? `<div class="notice fill" data-r="tpl">Herstellercode bekannt von ${esc(tpl.code)} (${esc(spoolTitle(tpl))}).<div class="actions left"><button type="button" class="primary" data-a="tpl">Daten übernehmen</button></div></div>` : ""}
+      ${cfs.length ? `<div class="fillrow"><button type="button" class="outline" data-a="cfs">Aus CFS übernehmen</button><div class="cfslist" hidden>${cfs.map((c, i) => `<button type="button" class="item" data-cfs="${i}">${swatch(c.color, 24)}<div class="main"><div class="t">${esc(c.label)}</div><div class="s">${esc([c.vendor, c.name, c.type].filter(Boolean).join(" · "))}</div></div></button>`).join("")}</div></div>` : ""}
       <form autocomplete="off" novalidate>
         ${id ? "" : `<label>Etikett</label><div class="codeinput"><input name="label" value="${esc(preset.label || "")}" placeholder="${free.length ? `vorgedrucktes Etikett scannen, z. B. ${labelCode(free[0])}` : "leer = neue Nummer"}"><button type="button" class="scanbtn" data-a="scanlabel" title="Etikett scannen">${ICON.scan}</button></div>
         <div class="hint" data-r="labelhint"></div>`}
@@ -1057,6 +1063,25 @@ class FilamentPanel extends HTMLElement {
       }
     };
     try {
+      const refill = async (extra) => {
+        const keep = this._formData(f);
+        this._edit(id, { ...keep, ...extra, _filled: true });
+      };
+      d.querySelector("[data-a=tpl]")?.addEventListener("click", async () => {
+        refill(await this._fieldsFrom(tpl));
+        this._toast(`Daten von ${tpl.code} übernommen`);
+      });
+      d.querySelector("[data-a=cfs]")?.addEventListener("click", () => { const l = d.querySelector(".cfslist"); l.hidden = !l.hidden; });
+      d.querySelectorAll("[data-cfs]").forEach((b) => (b.onclick = async () => {
+        const c = cfs[+b.dataset.cfs];
+        const fields = await this._catalogFields(c.vendor, c.name, c.type, c.color);
+        if (!id && c.location && f.querySelector(`[name=location] option[value="${c.location}"]`)) fields.location = c.location;
+        refill(fields);
+        this._toast(`${c.label} übernommen`);
+      }));
+      const bc = f.querySelector("[name=barcode]");
+      // erst nach dem Blur neu aufbauen (sonst Fehler beim Ersetzen des fokussierten Felds)
+      bc.addEventListener("change", () => setTimeout(() => { if (!id && f.isConnected && this._barcodeTemplate(bc.value.trim(), id)) this._edit(id, { ...this._formData(f) }); }, 0));
       const pd = f.querySelector("[name=photo_data]");
       const prev = d.querySelector(".phprev");
       const pcol = d.querySelector("[data-a=photocolor]");
@@ -1167,6 +1192,64 @@ class FilamentPanel extends HTMLElement {
     if (f.vendor.value) { const k = vkey(f.vendor.value); if (k) d.querySelector("#products").innerHTML = opts(cat.vendors[k].map((p) => p.n)); const p = product(); if (p) d.querySelector("#colors").innerHTML = opts(p.c.map((c) => c[0])); }
   }
 
+  /* Stammdaten (und Foto) einer vorhandenen Spule für eine neue gleiche Rolle. */
+  async _fieldsFrom(tpl) {
+    const fields = {};
+    for (const k of ["material", "vendor", "product", "name", "color", "diameter", "density", "initial_weight", "spool_weight", "price"]) if (tpl[k] != null && tpl[k] !== "") fields[k] = tpl[k];
+    if (tpl.photo) {
+      try {
+        const blob = await (await fetch(photoUrl(tpl))).blob();
+        fields.photo_data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
+      } catch (e) { /* ohne Foto */ }
+    }
+    return fields;
+  }
+
+  /* Zuletzt angelegte Spule mit diesem Herstellercode (auch archiviert) als Vorlage. */
+  _barcodeTemplate(code, exceptId) {
+    const c = String(code || "").replace(/\s+/g, "");
+    if (!c) return null;
+    return this.d.spools.filter((x) => x.barcode && x.barcode.replace(/\s+/g, "") === c && x.id !== exceptId)
+      .sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")))[0] || null;
+  }
+
+  /* CFS-Slots mit erkannter Rolle (Creality-RFID), aus den Sensoren von ha_creality_ws. */
+  _cfsSlots() {
+    const out = [];
+    for (const [eid, st] of Object.entries(this.hass?.states || {})) {
+      const m = /^sensor\.(.+)_cfs_(?:box_(\d+)_slot_(\d+)|external)_filament$/.exec(eid);
+      if (!m || !st.attributes || !st.attributes.type) continue;
+      const a = st.attributes;
+      const key = m[2] ? `box_${m[2]}_slot_${m[3]}` : "extern";
+      const pr = this.d.printers.find((p) => p.slots.some((sl) => sl.key === key) && eid.includes(p.key)) || this.d.printers.find((p) => p.slots.some((sl) => sl.key === key));
+      const sl = pr && pr.slots.find((x) => x.key === key);
+      out.push({ vendor: a.vendor || "", name: a.name || "", type: a.type || "", color: /^#[0-9a-f]{6}$/i.test(a.color_hex || "") ? a.color_hex : null,
+        location: sl ? sl.location : null, label: pr && sl ? `${pr.name} · ${sl.label}` : st.attributes.friendly_name || eid });
+    }
+    return out;
+  }
+
+  /* Felder aus Hersteller/Produktname/Material/Farbe, ergänzt aus dem Katalog (Gewichte, Dichte, Farbname). */
+  async _catalogFields(vendor, prodName, material, color) {
+    const out = { vendor: vendor || null, material: material || null, color: color || null };
+    const cat = await loadCatalog(this.d.version);
+    const norm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const vk = cat && Object.keys(cat.vendors).find((k) => norm(k) === norm(vendor));
+    if (vk) out.vendor = vk;
+    const list = vk ? cat.vendors[vk] : [];
+    const p = list.find((x) => norm(x.n) === norm(prodName)) || list.find((x) => norm(prodName) && (norm(x.n).includes(norm(prodName)) || norm(prodName).includes(norm(x.n))) && (!material || norm(x.m) === norm(material)));
+    if (p) {
+      out.product = p.n;
+      out.material = p.m || out.material;
+      if (p.d) out.density = p.d;
+      if (p.w[0]) { out.initial_weight = p.w[0][0]; if (p.w[0][1]) out.spool_weight = p.w[0][1]; }
+      const c = color && p.c.find((x) => norm(x[1]) === norm(color));
+      if (c) out.name = c[0];
+    } else if (prodName) out.product = prodName;
+    for (const k of Object.keys(out)) if (out[k] == null) delete out[k];
+    return out;
+  }
+
   _formData(f) {
     const out = {};
     // Nicht f.elements: in der HA-App ersetzt ein Polyfill diese Liste, Durchlaufen wirft „Method not implemented.“
@@ -1262,9 +1345,24 @@ class FilamentPanel extends HTMLElement {
   _openByCode(text) {
     const bx = /^BOX-?(\d{1,2})$/i.exec(String(text || "").replace(/\s+/g, ""));
     if (bx && this.boxes().includes(parseInt(bx[1], 10))) return this._boxDialog(parseInt(bx[1], 10));
+    const t = String(text || "").replace(/\s+/g, "");
+    const own = /^FIL-?\d+$/i.test(t) || /^\d{1,4}$/.test(t);
     const s = this._findCode(text);
-    if (s) return this._detail(s.id);
+    if (s && own) return this._detail(s.id);
+    // Herstellercode: kann zu mehreren Spulen gehören, und eine neue gleiche Rolle soll schnell angelegt werden können
+    const same = this.d.spools.filter((x) => x.barcode && x.barcode.replace(/\s+/g, "") === t);
+    if (same.length) return this._barcodeDialog(t, same);
     this._unknownCode(text);
+  }
+  _barcodeDialog(code, same) {
+    const active = same.filter((x) => !x.archived);
+    const tpl = this._barcodeTemplate(code);
+    const d = this._dlg(`<h3>Herstellercode</h3><div class="meta">${esc(code)} · ${esc(spoolTitle(tpl))}</div>
+      ${active.length ? `<div class="lbl2">Spulen mit diesem Code</div><div class="pick">${active.map((x) => this._spoolRow(x, "open")).join("")}</div>` : '<div class="hint">Alle Spulen mit diesem Code sind archiviert.</div>'}
+      <div class="actions"><button data-a="close">Schließen</button><button class="primary" data-a="new">Neue Spule wie diese</button></div>`);
+    d.querySelector("[data-a=close]").onclick = () => this._close();
+    d.querySelector(".pick")?.addEventListener("click", (e) => { const b = e.target.closest("[data-open]"); if (b) this._detail(b.dataset.open); });
+    d.querySelector("[data-a=new]").onclick = async () => this._edit(null, { ...(await this._fieldsFrom(tpl)), barcode: code, _filled: true });
   }
   _unknownCode(text, loc) {
     const own = /^FIL-?\d+$/i.test(String(text).replace(/\s+/g, ""));
