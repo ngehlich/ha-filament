@@ -76,3 +76,14 @@ class PhotoView(HomeAssistantView):
         if not await hass.async_add_executor_job(path.is_file):
             return web.Response(status=404)
         return web.FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+async def async_rename(hass: HomeAssistant, old: str, new: str) -> None:
+    """Foto mitnehmen, wenn eine Spule ein anderes Etikett bekommt."""
+    src, dst = _file(hass, old), _file(hass, new)
+
+    def move() -> None:
+        if src.exists():
+            src.replace(dst)
+
+    await hass.async_add_executor_job(move)

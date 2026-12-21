@@ -323,6 +323,28 @@ class FilamentStore:
             await self._commit()
         return spool
 
+    async def async_relabel(self, sid: str, label: Any) -> dict[str, Any]:
+        """Spule bekommt nachträglich ein anderes (vorgedrucktes) Etikett, d. h. eine neue Nummer."""
+        num = self.label_number(label)
+        new = f"{num:04d}"
+        async with self.lock:
+            spool = self._get(sid)
+            if new == sid:
+                return spool
+            if new in self.spools:
+                raise ValueError(f"Etikett {spool_code(new)} gehört schon einer Spule")
+            del self.spools[sid]
+            spool.update(id=new, code=spool_code(new))
+            self.spools[new] = spool
+            self.next_id = max(self.next_id, num + 1)
+            self.labels_upto = max(self.labels_upto, num)
+            for job in self.jobs:
+                for use in job.get("usage", []):
+                    if use.get("spool") == sid:
+                        use["spool"] = new
+            await self._commit()
+        return spool
+
     async def async_set_photo(self, sid: str, token: str | None) -> dict[str, Any]:
         async with self.lock:
             spool = self._get(sid)

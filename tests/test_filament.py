@@ -300,3 +300,32 @@ async def test_photo(hass: HomeAssistant, hass_ws_client, hass_client_no_auth):
     assert res["result"]["spool"]["photo"] is None
     r = await client.get(f"/api/filament/foto/{sp['id']}/{token}.jpg")
     assert r.status == 404
+
+
+async def test_relabel_existing_spool(hass: HomeAssistant, hass_ws_client, hass_client_no_auth):
+    import base64
+
+    await _setup(hass)
+    a = dict((await _call(hass, "add_spool", material="PLA"))["spool"])
+    b = dict((await _call(hass, "add_spool", material="PETG"))["spool"])
+    ws = await hass_ws_client(hass)
+    jpeg = b"\xff\xd8\xff\xe0" + b"y" * 50 + b"\xff\xd9"
+    await ws.send_json({"id": 1, "type": "filament/photo", "spool": a["id"], "data": base64.b64encode(jpeg).decode()})
+    token = (await ws.receive_json())["result"]["spool"]["photo"]
+    # vorgedrucktes Etikett FIL-0050 nachträglich vergeben, gleichzeitig Herstellercode
+    await ws.send_json({"id": 2, "type": "filament/save", "spool": a["id"], "label": "FIL-0050", "barcode": "4006381333931"})
+    res = await ws.receive_json()
+    assert res["success"], res
+    sp = res["result"]["spool"]
+    assert sp["id"] == "0050" and sp["code"] == "FIL-0050" and sp["barcode"] == "4006381333931"
+    store = hass.data[DOMAIN].store
+    assert a["id"] not in store.spools and "0050" in store.spools
+    client = await hass_client_no_auth()
+    r = await client.get(f"/api/filament/foto/0050/{token}.jpg")
+    assert r.status == 200 and await r.read() == jpeg
+    # schon vergebenes Etikett wird abgelehnt
+    await ws.send_json({"id": 3, "type": "filament/save", "spool": "0050", "label": b["code"]})
+    assert not (await ws.receive_json())["success"]
+    # neue Spulen bekommen danach Nummern hinter 50
+    c = (await _call(hass, "add_spool", material="ABS"))["spool"]
+    assert int(c["id"]) > 50

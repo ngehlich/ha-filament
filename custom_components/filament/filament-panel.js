@@ -977,8 +977,8 @@ class FilamentPanel extends HTMLElement {
       ${tpl && !s._filled ? `<div class="notice fill" data-r="tpl">Herstellercode bekannt von ${esc(tpl.code)} (${esc(spoolTitle(tpl))}).<div class="actions left"><button type="button" class="primary" data-a="tpl">Daten übernehmen</button></div></div>` : ""}
       ${cfs.length ? `<div class="fillrow"><button type="button" class="outline" data-a="cfs">Aus CFS übernehmen</button><div class="cfslist" hidden>${cfs.map((c, i) => `<button type="button" class="item" data-cfs="${i}">${swatch(c.color, 24)}<div class="main"><div class="t">${esc(c.label)}</div><div class="s">${esc([c.vendor, c.name, c.type].filter(Boolean).join(" · "))}</div></div></button>`).join("")}</div></div>` : ""}
       <form autocomplete="off" novalidate>
-        ${id ? "" : `<label>Etikett</label><div class="codeinput"><input name="label" value="${esc(preset.label || "")}" placeholder="${free.length ? `vorgedrucktes Etikett scannen, z. B. ${labelCode(free[0])}` : "leer = neue Nummer"}"><button type="button" class="scanbtn" data-a="scanlabel" title="Etikett scannen">${ICON.scan}</button></div>
-        <div class="hint" data-r="labelhint"></div>`}
+        <label>Etikett</label><div class="codeinput"><input name="label" value="${esc(preset.label ?? (id ? s.code : ""))}" placeholder="${id ? esc(s.code) : free.length ? `vorgedrucktes Etikett scannen, z. B. ${labelCode(free[0])}` : "leer = neue Nummer"}"><button type="button" class="scanbtn" data-a="scanlabel" title="Etikett scannen">${ICON.scan}</button></div>
+        <div class="hint" data-r="labelhint"></div>
         <div class="row"><div><label>Material *</label><input name="material" list="mats" value="${v("material")}" required></div>
         <div><label>Hersteller</label><input name="vendor" list="vendors" value="${v("vendor")}" placeholder="aus Liste wählen oder eintippen"></div></div>
         <div class="row"><div><label>Produkt</label><input name="product" list="products" value="${v("product")}" placeholder="z. B. Hyper PLA"></div>
@@ -1041,9 +1041,14 @@ class FilamentPanel extends HTMLElement {
       const setPhoto = async (sid) => { if (photo) await this.hass.callWS({ type: "filament/photo", spool: sid, data: photo === "-" ? null : photo }); };
       try {
         if (id) {
-          await this.hass.callWS({ type: "filament/save", spool: id, ...data });
-          await setPhoto(id);
-          this._detail(id);
+          const lab = String(data.label || "").replace(/\s+/g, "");
+          const n = /^(?:FIL-?)?(\d{1,5})$/i.exec(lab);
+          if (!n || parseInt(n[1], 10) === parseInt(id, 10)) delete data.label;
+          const r = await this.hass.callWS({ type: "filament/save", spool: id, ...data });
+          const nid = r.spool.id;
+          await setPhoto(nid);
+          if (nid !== id) { this._toast(`Spule hat jetzt Etikett ${r.spool.code}`); await this._load(); }
+          this._detail(nid);
         } else {
           const made = [];
           for (let i = 0; i < count; i++) {
@@ -1108,6 +1113,21 @@ class FilamentPanel extends HTMLElement {
       f.color.oninput = () => { if (/^#[0-9a-f]{6}$/i.test(f.color.value)) f.colorpick.value = f.color.value; };
       f.material.oninput = () => (f.density.placeholder = densityFor(f.material.value));
       this._catalogForm(d, f, s, vendors, mats);
+      if (id) {
+        const syncLabel = () => {
+          const v = f.label.value.replace(/\s+/g, "");
+          const n = /^(?:FIL-?)?(\d{1,5})$/i.exec(v);
+          const hint = d.querySelector("[data-r=labelhint]");
+          const other = n && this.spool(String(parseInt(n[1], 10)).padStart(4, "0"));
+          if (!v || (n && parseInt(n[1], 10) === parseInt(id, 10))) hint.textContent = "Anderes Etikett scannen, um es dieser Spule zu geben.";
+          else if (!n) hint.textContent = "Kein Filament-Etikett (FIL-0001 …)";
+          else if (other) hint.textContent = `${labelCode(n[1])} gehört schon ${other.code === labelCode(n[1]) ? "einer anderen Spule" : other.code}`;
+          else hint.textContent = `Spule bekommt ${labelCode(n[1])} statt ${s.code} (altes Etikett abziehen)`;
+        };
+        f.label.oninput = syncLabel;
+        syncLabel();
+        d.querySelector("[data-a=scanlabel]").onclick = () => this._scan((hit) => this._edit(id, { ...this._formData(f), label: hit.text }));
+      }
       if (!id) {
         const syncLabel = () => {
           const v = f.label.value.replace(/\s+/g, "");
@@ -1369,17 +1389,41 @@ class FilamentPanel extends HTMLElement {
     if (own) {
       const code = labelCode(parseInt(String(text).replace(/\D/g, ""), 10));
       const d = this._dlg(`<h3>Freies Etikett</h3><div class="meta">${esc(code)}</div>
-        <div class="hint">Dieses Etikett gehört noch keiner Spule. Leg jetzt eine neue Spule damit an.</div>
-        <div class="actions"><button data-a="close">Schließen</button><button class="primary" data-a="new">Neue Spule mit diesem Etikett</button></div>`);
+        <div class="hint">Dieses Etikett gehört noch keiner Spule. Leg eine neue Spule damit an oder gib es einer vorhandenen.</div>
+        <div class="actions"><button data-a="close">Schließen</button><button class="outline" data-a="assign">Vorhandener Spule geben</button><button class="primary" data-a="new">Neue Spule mit diesem Etikett</button></div>`);
       d.querySelector("[data-a=close]").onclick = () => this._close();
+      d.querySelector("[data-a=assign]").onclick = () => this._pickSpool(`${code} geben an …`, "Die Spule bekommt diese Nummer, das alte Etikett kannst du abziehen.", async (sid) => {
+        const r = await this.hass.callWS({ type: "filament/save", spool: sid, label: code });
+        this._toast(`${r.spool.title || spoolTitle(r.spool)}: jetzt ${r.spool.code}`);
+        await this._load();
+        this._detail(r.spool.id);
+      });
       d.querySelector("[data-a=new]").onclick = () => this._edit(null, { label: code, ...(loc ? { location: loc } : {}) });
       return;
     }
     const d = this._dlg(`<h3>Unbekannter Code</h3><div class="meta">${esc(text)}</div>
       ${own ? '' : '<div class="hint">Das ist kein Filament-Etikett. Du kannst den Code als Herstellercode einer neuen Spule speichern, dann findet ihn der Scanner künftig auch.</div>'}
-      <div class="actions"><button data-a="close">Schließen</button>${own ? "" : '<button class="primary" data-a="new">Neue Spule mit diesem Code</button>'}</div>`);
+      <div class="actions"><button data-a="close">Schließen</button>${own ? "" : '<button class="outline" data-a="assign">Vorhandener Spule zuordnen</button><button class="primary" data-a="new">Neue Spule mit diesem Code</button>'}</div>`);
     d.querySelector("[data-a=close]").onclick = () => this._close();
+    d.querySelector("[data-a=assign]")?.addEventListener("click", () => this._pickSpool("Herstellercode zuordnen", `${text} wird als Herstellercode der Spule gespeichert.`, async (sid) => {
+      const r = await this.hass.callWS({ type: "filament/save", spool: sid, barcode: text });
+      this._toast(`Herstellercode bei ${r.spool.code} gespeichert`);
+      await this._load();
+      this._detail(r.spool.id);
+    }));
     d.querySelector("[data-a=new]")?.addEventListener("click", () => this._edit(null, { barcode: text, ...(loc ? { location: loc } : {}) }));
+  }
+  _pickSpool(title, hint, done) {
+    const list = this.d.spools.filter((x) => !x.archived);
+    const d = this._dlg(`<h3>${esc(title)}</h3><div class="hint">${esc(hint)}</div>
+      <div class="pick">${list.map((x) => this._spoolRow(x, "open")).join("") || '<div class="hint">Keine Spulen.</div>'}</div>
+      <div class="actions"><button data-a="close">Abbrechen</button></div>`);
+    d.querySelector("[data-a=close]").onclick = () => this._close();
+    d.querySelector(".pick").addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-open]");
+      if (!b) return;
+      try { await done(b.dataset.open); } catch (err) { this._toast(`Fehler: ${err.message || err}`); }
+    });
   }
   _keyScan(e) {
     // Handscanner (Tastatur-Modus): schnelle Zeichenfolge mit Enter am Ende

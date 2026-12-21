@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1
+
+- Etikett nachträglich ändern: Beim Bearbeiten einer Spule gibt es jetzt das Feld „Etikett“. Ein vorgedrucktes Etikett scannen, dann bekommt die Spule diese Nummer (Verlauf, Druckaufträge und Foto ziehen mit).
+- Freies Etikett gescannt: neben „Neue Spule mit diesem Etikett“ jetzt auch „Vorhandener Spule geben“.
+- Unbekannter Herstellercode gescannt: „Vorhandener Spule zuordnen“ speichert ihn als Herstellercode einer vorhandenen Spule.
+
 ## 0.8.0
 
 - Herstellercode lernt mit: Ist ein gescannter oder eingetippter Barcode schon von einer Spule bekannt, bietet das Formular „Daten übernehmen“ (Hersteller, Produkt, Material, Farbe, Gewichte, Preis, Foto).

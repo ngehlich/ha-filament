@@ -331,7 +331,15 @@ async def _reserve_labels(hass, rt: Runtime, msg) -> dict[str, Any]:
 async def _save(hass, rt: Runtime, msg) -> dict[str, Any]:
     data = {k: v for k, v in msg.items() if k not in ("type", "id", "spool", "location", "label")}
     if msg.get("spool"):
-        spool = await rt.store.async_update(msg["spool"], data)
+        sid = msg["spool"]
+        if msg.get("label"):
+            old_code = rt.store._get(sid)["code"]
+            spool = await rt.store.async_relabel(sid, msg["label"])
+            if spool["id"] != sid:
+                await photos.async_rename(hass, sid, spool["id"])
+                _LOGGER.info("Spule %s hat jetzt Etikett %s", old_code, spool["code"])
+            sid = spool["id"]
+        spool = await rt.store.async_update(sid, data)
     else:
         spool = await rt.store.async_add(data, msg.get("label"))
     if msg.get("location"):
