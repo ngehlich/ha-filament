@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.4
+
+- Speichern in der HA-App behoben: Die App ersetzt per Polyfill die Feldliste von Formularen (form.elements), beim Durchlaufen kam „Method not implemented.“. Die Felder werden jetzt direkt gesucht.
+
 ## 0.6.3
 
 - Speichern in der Android-App: Fehlermeldungen lösen keinen Folgefehler mehr aus (Scrollen zur Meldung war in der WebView nicht verfügbar und verdeckte die eigentliche Meldung „Method not implemented.“). Diagnose protokolliert Schritt und Stack.

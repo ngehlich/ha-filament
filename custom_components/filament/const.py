@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 DOMAIN = "filament"
-VERSION = "0.6.3"
+VERSION = "0.6.4"
 STORAGE_VERSION = 1
 
 SIGNAL_CHANGED = f"{DOMAIN}_changed"

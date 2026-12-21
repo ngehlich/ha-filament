@@ -1129,7 +1129,8 @@ class FilamentPanel extends HTMLElement {
 
   _formData(f) {
     const out = {};
-    for (const el of f.elements) {
+    // Nicht f.elements: in der HA-App ersetzt ein Polyfill diese Liste, Durchlaufen wirft „Method not implemented.“
+    for (const el of f.querySelectorAll("input[name], select[name], textarea[name]")) {
       if (!el.name || el.name === "colorpick") continue;
       if (el.type === "checkbox") out[el.name] = el.checked;
       else if (el.type === "number") out[el.name] = el.value === "" ? null : parseFloat(el.value);
