@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.3
+
+- Eigenes Icon: Home Assistant zeigt es unter „Geräte & Dienste“ und im Marketplace statt des Platzhalters (ab Home Assistant 2026.3)
+
 ## 0.8.2
 
 - Kein „Extern ohne Spule“ mehr zu Druckbeginn: Der K2 meldet den aktiven CFS-Slot oft erst Minuten nach dem Start. Der Verbrauch bis dahin wird jetzt zurückgehalten und dem ersten gemeldeten Slot zugeschrieben. Nur wenn während des ganzen Drucks kein Slot kommt, bleibt er wie bisher zum Zuordnen.
